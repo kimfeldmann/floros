@@ -1,0 +1,155 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            24.7723,
+            59.4373
+          ],
+          [
+            24.7783,
+            59.4356
+          ],
+          [
+            24.7835,
+            59.434
+          ],
+          [
+            24.7887,
+            59.4326
+          ]
+        ]
+      },
+      "properties": {
+        "id": 101,
+        "category": "move",
+        "status": 0,
+        "date": "2026-10-17",
+        "seed": true,
+        "title": "Narva maantee: the lane the city un-promised",
+        "desc": "In January the city scrapped its plan for bike lanes along this exact stretch — rather than remove a car lane. A protected two-way lane here would finally connect the centre to Kadriorg and Pirita. The space exists; the decision doesn't. Yet.",
+        "tags": [
+          "Cycling"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.75348,
+          59.44673
+        ]
+      },
+      "properties": {
+        "id": 102,
+        "category": "vacant",
+        "status": 2,
+        "date": "2026-10-17",
+        "seed": true,
+        "group": "linnhall",
+        "title": "Linnahall — the giant that sleeps by the harbour",
+        "desc": "Tallinn's most famous sleeper: a vast concrete concert hall by the sea, out of active use for years. Reuse plans have come and gone for decades — now the city is pursuing a €150–200 million renovation with EU funds and investors. The dialogue is live: what should it become?",
+        "tags": [
+          "Vacant Space"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.73753,
+          59.44023
+        ]
+      },
+      "properties": {
+        "id": 103,
+        "category": "energy",
+        "status": 0,
+        "date": "2026-10-17",
+        "seed": true,
+        "title": "Solar canopy candidate — Balti jaam car park",
+        "desc": "Candidate, estimate pending: a standard solar canopy over this car park would shade the cars and feed the market hall. Sizes and yields get verified before we claim them.",
+        "tags": [
+          "Solar"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.6634,
+          59.4076
+        ]
+      },
+      "properties": {
+        "id": 104,
+        "category": "green",
+        "status": 0,
+        "date": "2026-10-17",
+        "seed": true,
+        "title": "Pocket park candidates — Väike-Õismäe",
+        "desc": "Candidate: end-of-street parking clusters here sit on land that could hold a pocket park — four birches, two benches, done. This pin marks the idea; the exact plot gets chosen with the neighbourhood.",
+        "tags": [
+          "Shade",
+          "Wildlife"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.6953,
+          59.4049
+        ]
+      },
+      "properties": {
+        "id": 105,
+        "category": "energy",
+        "status": 1,
+        "date": "2026-10-17",
+        "seed": true,
+        "title": "First community energy cooperative — candidate roof",
+        "desc": "Tallinn's own climate plan calls for community renewable energy cooperatives. A public roof here — school, hall or depot — could host the first one. Roof survey pending.",
+        "tags": [
+          "Community Energy",
+          "Solar"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          24.75,
+          59.44
+        ]
+      },
+      "properties": {
+        "id": 301,
+        "kind": "initiative",
+        "category": "green",
+        "status": 3,
+        "date": "2026-10-19",
+        "title": "Repair café — [name]",
+        "desc": "…",
+        "when": "Second Saturday of the month, 12–16",
+        "tags": [
+          "Repair & Reuse"
+        ]
+      }
+    }
+  ]
+}
