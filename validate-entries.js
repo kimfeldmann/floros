@@ -154,6 +154,10 @@ function checkGeometry(id, index, geo) {
       fail(id, index, "geometry", "polygon coordinates must be a list of rings");
       return;
     }
+    if (coords.length > 1) {
+      warn(id, index, "geometry",
+        `${coords.length - 1} interior ring(s) (holes): the map only draws the outer ring, so holes do not appear`);
+    }
     coords.forEach((ring, r) => {
       if (ring.length < 4) {
         fail(id, index, "geometry", `polygon ring ${r + 1} needs at least four positions`);
