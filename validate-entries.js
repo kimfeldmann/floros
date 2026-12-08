@@ -43,10 +43,23 @@ const TAGS = [
 // An initiative may omit "status"; the app then treats it as 3.
 const STATUSES = [0, 1, 2, 3];
 
-// Tallinn including outer districts. Generous on purpose: the point is to
-// catch mistakes (pins in the ocean, in another country, swapped numbers),
-// not to police city borders to the metre.
-const BOUNDS = { minLng: 24.4, maxLng: 25.3, minLat: 59.3, maxLat: 59.6 };
+// Two bands, both verified against the app's own CITY_BOUNDS (V3.8 line 1609).
+// CITY is the map's real contribution area: the draw tool refuses points
+// outside it. An entry beyond it still renders (hand-added entries can), so
+// the checker only warns: check you really meant that spot.
+const CITY = { minLng: 24.50, maxLng: 25.15, minLat: 59.30, maxLat: 59.55 };
+// REGION is the wider honest Tallinn neighbourhood: beyond it a coordinate is
+// almost certainly a mistake (in the sea, in another country, swapped numbers).
+const REGION = { minLng: 24.4, maxLng: 25.3, minLat: 59.3, maxLat: 59.6 };
+
+// Which tags the contribution form offers per category (V3.8 CAT_TAGS). The
+// page still renders a tag from another category, so this is a warning.
+const CAT_TAGS = {
+  green: ["Shade", "Stormwater", "Waterways", "Wildlife", "Pocket park", "Street trees", "Local Food"],
+  energy: ["Solar", "Community Energy", "Repair & Reuse", "Insulation", "Zero Waste"],
+  move: ["Walking", "Cycling", "Safer crossings", "Traffic calming"],
+  vacant: ["Vacant Space", "Community garden", "Outdoor classroom", "Meeting place"],
+};
 
 // Geometry the site can draw today: Point and LineString. Polygon is kept
 // for older data and rendered read-only; the checker warns about it.
@@ -73,13 +86,18 @@ function warn(id, index, field, message) {
 function looksSwapped(lng, lat) {
   // A Tallinn latitude (~59.4) in the longitude slot, and a Tallinn
   // longitude (~24.7) in the latitude slot.
-  return lng >= BOUNDS.minLat && lng <= BOUNDS.maxLat &&
-         lat >= BOUNDS.minLng && lat <= BOUNDS.maxLng;
+  return lng >= REGION.minLat && lng <= REGION.maxLat &&
+         lat >= REGION.minLng && lat <= REGION.maxLng;
 }
 
-function inBounds(lng, lat) {
-  return lng >= BOUNDS.minLng && lng <= BOUNDS.maxLng &&
-         lat >= BOUNDS.minLat && lat <= BOUNDS.maxLat;
+function inCity(lng, lat) {
+  return lng >= CITY.minLng && lng <= CITY.maxLng &&
+         lat >= CITY.minLat && lat <= CITY.maxLat;
+}
+
+function inRegion(lng, lat) {
+  return lng >= REGION.minLng && lng <= REGION.maxLng &&
+         lat >= REGION.minLat && lat <= REGION.maxLat;
 }
 
 /* ------------------------------------------------------------------ *
@@ -102,9 +120,12 @@ function checkPosition(id, index, p, where) {
       `${where} looks swapped: longitude slot holds ${lng} (a latitude) and latitude slot holds ${lat} (a longitude)`);
     return;
   }
-  if (!inBounds(lng, lat)) {
+  if (!inRegion(lng, lat)) {
     fail(id, index, "geometry",
-      `${where} [${lng}, ${lat}] is outside the Tallinn area (longitude ${BOUNDS.minLng} to ${BOUNDS.maxLng}, latitude ${BOUNDS.minLat} to ${BOUNDS.maxLat})`);
+      `${where} [${lng}, ${lat}] is far outside the Tallinn area (longitude ${REGION.minLng} to ${REGION.maxLng}, latitude ${REGION.minLat} to ${REGION.maxLat})`);
+  } else if (!inCity(lng, lat)) {
+    warn(id, index, "geometry",
+      `${where} [${lng}, ${lat}] is outside the map's own contribution area (longitude ${CITY.minLng} to ${CITY.maxLng}, latitude ${CITY.minLat} to ${CITY.maxLat}); fine only if you added this spot by hand on purpose`);
   }
 }
 
@@ -235,6 +256,11 @@ function checkProperties(id, index, p, groupMembers) {
         if (!TAGS.includes(t)) {
           fail(id, index, "tags",
             `"${t}" is not in the vocabulary; unknown tags are silently dropped by the page, so fix the file`);
+        } else if (typeof p.category === "string" &&
+                   Array.isArray(CAT_TAGS[p.category]) &&
+                   !CAT_TAGS[p.category].includes(t)) {
+          warn(id, index, "tags",
+            `"${t}" is not one of the ${p.category} category's tags; the page still shows it, but the contribution form would not have offered it`);
         }
       }
     }
