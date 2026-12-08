@@ -1,0 +1,15 @@
+name: Validate entries.geojson
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Run the Floros data checker
+        run: node validate-entries.js entries.geojson
