@@ -1747,7 +1747,7 @@ function isComment(c) {
   return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
 }
 function isVote(v) { return v === "up" || v === "down"; }
-function isWatchId(v) { return typeof v === "number"; }
+function isWatchId(v) { return typeof v === "number" || (typeof v === "string" && /^(local|seed):\d+$/.test(v)); }
 function loadJSON(key) {
   var schema = LS_SCHEMAS[key];
   if (!schema) return undefined;
@@ -1808,7 +1808,24 @@ function reloadLocalState() {
   extraComments = loadJSON(LS_COMMENTS);
   localVotes = loadJSON(LS_VOTES);
   watchlist = loadJSON(LS_WATCH);
+  migrateReactionKeys();
 }
+/* R02-04: reactions are namespaced per entry origin so a local draft can never
+   collide with a published entry that happens to share the numeric id:
+   rid = "local:<id>" for user drafts, "seed:<id>" for published entries.
+   Legacy bare numeric keys are bound deterministically — ids from Date.now()
+   (>= 1e12) were always local drafts, smaller ids were published entries. */
+function rid(e) { return (e && e.local ? "local:" : "seed:") + e.id; }
+function legacyRid(k) { var n = Number(k); return (Number.isFinite(n) && Math.abs(n) >= 1e12) ? "local:" + k : "seed:" + k; }
+function migrateReactionKeys() {
+  var v = {}, c = {};
+  Object.keys(localVotes).forEach(function (k) { v[/^\d+$/.test(k) ? legacyRid(k) : k] = localVotes[k]; });
+  Object.keys(extraComments).forEach(function (k) { c[/^\d+$/.test(k) ? legacyRid(k) : k] = extraComments[k]; });
+  localVotes = v;
+  extraComments = c;
+  watchlist = watchlist.map(function (x) { return typeof x === "number" ? legacyRid(x) : x; });
+}
+migrateReactionKeys();
 window.addEventListener("storage", function (e) {
   if (e.key === null || [LS_CONTRIB, LS_COMMENTS, LS_VOTES, LS_WATCH].indexOf(e.key) !== -1) {
     reloadLocalState();
@@ -1931,7 +1948,7 @@ function popupNode(entry) {
     if (i < 3) dots += " ";
   }
   var comments = entry.comments || [];
-  var stored = extraComments[entry.id] || [];
+  var stored = extraComments[rid(entry)] || [];
   var allC = comments.concat(stored);
 
   var html =
@@ -1956,7 +1973,7 @@ function popupNode(entry) {
   /* v2.9: two quiet thumbs — Agree / Disagree. Honest prototype: your stance
      rides in this browser only; the community backend counts them for real
      when it exists. No totals are shown until then. */
-  var myVote = localVotes[entry.id] || "";
+  var myVote = localVotes[rid(entry)] || "";
   html += '<div class="pop-votes">';
   html += '<button class="pop-vbtn' + (myVote === "up" ? " on" : "") + '" id="agree-btn" title="' + t("Agree") + '" aria-label="' + t("Agree") + '" aria-pressed="' + (myVote === "up" ? "true" : "false") + '">' + THUMB_SVG.up + '</button>';
   html += '<button class="pop-vbtn' + (myVote === "down" ? " on" : "") + '" id="disagree-btn" title="' + t("Disagree") + '" aria-label="' + t("Disagree") + '" aria-pressed="' + (myVote === "down" ? "true" : "false") + '">' + THUMB_SVG.down + '</button>';
@@ -1972,7 +1989,7 @@ function popupNode(entry) {
     '<button id="cmt-post">Post</button></div>';
   /* v2.1: the shareable link to exactly this idea */
   html += '<button class="pop-mailbtn" id="share-btn" title="' + t("Share this idea") + '" aria-label="' + t("Share this idea") + '">' + SHARE_SVG + '<span class="share-t">' + t("Share") + '</span></button>';
-  var followed = watchlist.indexOf(entry.id) !== -1;
+  var followed = watchlist.indexOf(rid(entry)) !== -1;
   html += '<button class="pop-mailbtn" id="follow-btn">' + (followed ? t("✓ You follow this idea") : "⚑ " + t("Follow this idea")) + '</button>';
   if (entry.pending) {
     var mailBody = (entry.kind === "initiative"
@@ -2032,13 +2049,14 @@ function popupNode(entry) {
     var input = wrap.querySelector("#cmt-input");
     var text = (input.value || "").trim();
     if (!text) return;
-    var prevComments = extraComments[entry.id] || [];
-    extraComments[entry.id] = prevComments.concat([{ name: "You", text: text }]);
-    if (!saveJSON(LS_COMMENTS, extraComments)) {
-      if (prevComments.length) extraComments[entry.id] = prevComments; else delete extraComments[entry.id];
+    var ck = rid(entry);
+    var nextComments = Object.assign({}, extraComments);
+    nextComments[ck] = (extraComments[ck] || []).concat([{ name: "You", text: text }]);
+    if (!saveJSON(LS_COMMENTS, nextComments)) {
       alert(t("Could not save on this device. Nothing was lost — please try again."));
       return;
     }
+    extraComments = nextComments;
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     var node2 = popupNode(entry);
@@ -2046,40 +2064,43 @@ function popupNode(entry) {
   });
   var ab = wrap.querySelector("#agree-btn");
   if (ab) ab.addEventListener("click", function () {
-    var wasUp = localVotes[entry.id] === "up";
-    if (wasUp) delete localVotes[entry.id]; else localVotes[entry.id] = "up";
-    if (!saveJSON(LS_VOTES, localVotes)) {
-      if (wasUp) localVotes[entry.id] = "up"; else delete localVotes[entry.id];
+    var vk = rid(entry);
+    var nextVotes = Object.assign({}, localVotes);
+    if (nextVotes[vk] === "up") delete nextVotes[vk]; else nextVotes[vk] = "up";
+    if (!saveJSON(LS_VOTES, nextVotes)) {
       alert(t("Could not save on this device. Nothing was lost — please try again."));
       return;
     }
+    localVotes = nextVotes;
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     if (latlng) map.openPopup(popupNode(entry), latlng);
   });
   var db2 = wrap.querySelector("#disagree-btn");
   if (db2) db2.addEventListener("click", function () {
-    var wasDown = localVotes[entry.id] === "down";
-    if (wasDown) delete localVotes[entry.id]; else localVotes[entry.id] = "down";
-    if (!saveJSON(LS_VOTES, localVotes)) {
-      if (wasDown) localVotes[entry.id] = "down"; else delete localVotes[entry.id];
+    var vk = rid(entry);
+    var nextVotes = Object.assign({}, localVotes);
+    if (nextVotes[vk] === "down") delete nextVotes[vk]; else nextVotes[vk] = "down";
+    if (!saveJSON(LS_VOTES, nextVotes)) {
       alert(t("Could not save on this device. Nothing was lost — please try again."));
       return;
     }
+    localVotes = nextVotes;
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     if (latlng) map.openPopup(popupNode(entry), latlng);
   });
   var fwb = wrap.querySelector("#follow-btn");
   if (fwb) fwb.addEventListener("click", function () {
-    var fi = watchlist.indexOf(entry.id);
-    var wasWatching = fi !== -1;
-    if (!wasWatching) watchlist.push(entry.id); else watchlist.splice(fi, 1);
-    if (!saveJSON(LS_WATCH, watchlist)) {
-      if (wasWatching) watchlist.push(entry.id); else watchlist.splice(watchlist.indexOf(entry.id), 1);
+    var fk = rid(entry);
+    var nextWatch = watchlist.slice();
+    var fi = nextWatch.indexOf(fk);
+    if (fi === -1) nextWatch.push(fk); else nextWatch.splice(fi, 1);
+    if (!saveJSON(LS_WATCH, nextWatch)) {
       alert(t("Could not save on this device. Nothing was lost — please try again."));
       return;
     }
+    watchlist = nextWatch;
     refreshWatchBtn();
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
@@ -2414,6 +2435,7 @@ document.getElementById("submitBtn").addEventListener("click", function () {
   }
   var entry = {
     id: Date.now(),
+    local: true,
     type: tool,
     kind: drawKind,
     category: draftCat,
@@ -2637,7 +2659,7 @@ function refreshWatchBtn() {
   btn.textContent = "★ " + t("Watchlist") + (watchlist.length ? " (" + watchlist.length + ")" : "");
 }
 function openWatchlist() {
-  var own = allEntries().filter(function (e) { return watchlist.indexOf(e.id) !== -1; });
+  var own = allEntries().filter(function (e) { return watchlist.indexOf(rid(e)) !== -1; });
   var html = '<h3>' + t("Watchlist") + '</h3>' +
     '<p class="intro">' + t("Ideas you follow live in this browser only — click one to see its place on the map. When the community backend exists, following an idea can email you when it moves a step.") + '</p>';
   if (!own.length) {
