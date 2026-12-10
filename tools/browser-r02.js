@@ -313,8 +313,38 @@ async function main() {
       // on a timely storage event (the audit's requirement).
       await p2.evaluate(() => { window.reloadLocalState = function () {}; });
       const stale = await p2.evaluate(() => window.contributions.length);
+      // Condition 2 acceptance check: trace that the whole write (fresh read,
+      // setItem, read-back confirm) happens while the key lock is held.
+      await p1.evaluate(() => {
+        window.__inLock = false;
+        window.__lockTrace = [];
+        const origReq = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = function (name, cb) {
+          return origReq(name, function (lock) {
+            window.__inLock = true;
+            window.__lockTrace.push(["lock-held", name, true]);
+            try { return cb ? cb(lock) : undefined; }
+            finally { window.__inLock = false; window.__lockTrace.push(["lock-held", name, false]); }
+          });
+        };
+        const origSet = Storage.prototype.setItem, origGet = Storage.prototype.getItem;
+        Storage.prototype.setItem = function (k, v) {
+          window.__lockTrace.push(["setItem", k, window.__inLock === true]);
+          return origSet.call(this, k, v);
+        };
+        Storage.prototype.getItem = function (k) {
+          window.__lockTrace.push(["getItem", k, window.__inLock === true]);
+          return origGet.call(this, k);
+        };
+      });
       // Tab 1 saves a draft.
       await submitDraft(p1, { title: "A4 from tab one", lat: 59.445, lng: 24.765 });
+      const lockTrace = await p1.evaluate(() => window.__lockTrace.filter((t) => t[1] === "scc-contributions"));
+      const writes = lockTrace.filter((t) => t[0] === "setItem");
+      const readsInside = lockTrace.filter((t) => t[0] === "getItem" && t[2] === true);
+      check("R02-02: write AND read-back confirmation happen inside the key lock",
+        writes.length > 0 && writes.every((t) => t[2] === true) && readsInside.length > 0,
+        JSON.stringify(lockTrace));
       // Tab 2 saves an independent draft.
       await submitDraft(p2, { title: "A4 from tab two", lat: 59.446, lng: 24.766 });
 
@@ -330,6 +360,69 @@ async function main() {
       const m2 = await memContrib(p2);
       check("A4: after reload BOTH pages show BOTH records",
         m1.length === 2 && m2.length === 2, `tab1=${m1.length} tab2=${m2.length}`);
+      await ctx.close();
+    }
+
+    /* ---------- A4 fallback (owner condition 3): navigator.locks stubbed out ---------- */
+    {
+      const stubLocks = () => {
+        Object.defineProperty(Navigator.prototype, "locks", { get: function () { return undefined; }, configurable: true });
+      };
+      const ctx = await browser.createBrowserContext();
+      const mk = async () => {
+        const p = await ctx.newPage();
+        await p.setViewport({ width: 1280, height: 900 });
+        await p.evaluateOnNewDocument(stubLocks);
+        const dialogs = [];
+        p.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
+        await p.goto(`${base}/index.html`, { waitUntil: "load", timeout: 60000 });
+        await p.waitForSelector("#map.leaflet-container", { timeout: 30000 });
+        await p.waitForFunction(
+          () => document.querySelectorAll("#map .leaflet-overlay-pane path").length > 0 ||
+                document.querySelectorAll("#map .leaflet-marker-pane > *").length > 0,
+          { timeout: 30000 });
+        return { p, dialogs };
+      };
+      const t1 = await mk();
+      const t2 = await mk();
+      check("A4-fallback: locks stubbed -> hasLocks() is false in the page",
+        (await t1.p.evaluate(() => window.hasLocks())) === false &&
+        (await t2.p.evaluate(() => window.hasLocks())) === false);
+
+      await t1.p.evaluate(() => localStorage.clear());
+      await t1.p.reload({ waitUntil: "load" });
+      await t1.p.waitForSelector("#map.leaflet-container", { timeout: 30000 });
+      await t2.p.reload({ waitUntil: "load" });
+      await t2.p.waitForSelector("#map.leaflet-container", { timeout: 30000 });
+      await t2.p.evaluate(() => { window.reloadLocalState = function () {}; }); // stale snapshot
+
+      // (a) independent records from both tabs survive (merge by identity)
+      await submitDraft(t1.p, { title: "A4fb tab one", lat: 59.447, lng: 24.767 });
+      await submitDraft(t2.p, { title: "A4fb tab two", lat: 59.448, lng: 24.768 });
+      let titles = (await readContrib(t1.p)).map((e) => e.title).sort();
+      check("A4-fallback (a): two tabs' independent drafts both survive",
+        titles.join("|") === "A4fb tab one|A4fb tab two", titles.join("|"));
+
+      // (b) same-record conflict is refused with the alert, nothing overwritten
+      await t1.p.evaluate(() => window.flyToEntry(window.allEntries().filter((e) => e.id === 101)[0]));
+      await new Promise((r) => setTimeout(r, 1200));
+      await t1.p.waitForSelector("#agree-btn", { timeout: 10000 });
+      await t1.p.evaluate(() => document.getElementById("agree-btn").click());
+      await new Promise((r) => setTimeout(r, 400));
+      let votes = await t1.p.evaluate(() => JSON.parse(localStorage.getItem("scc-votes")));
+      check("A4-fallback: tab 1 vote stored", votes["seed:101"] === "up", JSON.stringify(votes));
+
+      await t2.p.evaluate(() => window.flyToEntry(window.allEntries().filter((e) => e.id === 101)[0]));
+      await new Promise((r) => setTimeout(r, 1200));
+      await t2.p.waitForSelector("#disagree-btn", { timeout: 10000 });
+      await t2.p.evaluate(() => document.getElementById("disagree-btn").click());
+      await new Promise((r) => setTimeout(r, 400));
+      votes = await t2.p.evaluate(() => JSON.parse(localStorage.getItem("scc-votes")));
+      const memT2 = await t2.p.evaluate(() => window.localVotes["seed:101"] || null);
+      check("A4-fallback (b): same-key conflict refused — alert shown, stored value kept, memory unchanged",
+        votes["seed:101"] === "up" && memT2 === null &&
+        t2.dialogs.some((m) => /Another tab changed|Teine vahekaart/.test(m)),
+        `storage=${votes["seed:101"]} mem=${memT2} dialogs=${JSON.stringify(t2.dialogs)}`);
       await ctx.close();
     }
 

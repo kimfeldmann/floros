@@ -1236,6 +1236,7 @@ var ET = {
   "Floros maps Tallinn only (for now) — please draw inside the city, including its outer districts.": "Floros kaardistab praegu ainult Tallinna — palun joonista linna piires, kaasa arvatud äärelinnad.",
   "Give it a name.": "Anna talle nimi.",
   "Could not save on this device. Nothing was lost — please try again.": "Ei saanud selle seadme mällu salvestada. Midagi ei kadunud — palun proovi uuesti.",
+  "Another tab changed this at the same time — nothing was overwritten. Please try again.": "Teine vahekaart muutis seda samal ajal — midagi ei kirjutatud üle. Palun proovi uuesti.",
   "One required line — the climate test: how does this idea make Tallinn greener, more climate-resilient, or better for walking and cycling?": "Üks nõutav rida — kliimakatse: kuidas muudab see idee Tallinna rohelisemaks, kliima suhtes vastupidavamaks või jalgsi ja rattaga liikumise paremaks?",
   "One required line — what happens there, and when?": "Üks nõutav rida — mis seal toimub ja millal?",
   "at cursor: ": "kursori juures: ",
@@ -1735,9 +1736,9 @@ var LS_DIAG = {};
 function lsDiag(key, msg) { (LS_DIAG[key] = LS_DIAG[key] || []).push(msg); }
 var LS_SCHEMAS = {
   "scc-contributions": { container: "array", item: "contribution", fallback: [] },
-  "scc-comments": { container: "object", value: "commentList", fallback: {} },
-  "scc-votes": { container: "object", value: "vote", fallback: {} },
-  "scc-watchlist": { container: "array", item: "watchId", fallback: [] }
+  "scc-comments": { container: "object", value: "commentList", fallback: {}, migrateKeys: true },
+  "scc-votes": { container: "object", value: "vote", fallback: {}, migrateKeys: true },
+  "scc-watchlist": { container: "array", item: "watchId", fallback: [], migrateItems: true }
 };
 function isContribution(e) {
   return !!e && typeof e === "object" && !Array.isArray(e) && typeof e.id === "number" &&
@@ -1760,11 +1761,13 @@ function loadJSON(key) {
   try { val = JSON.parse(raw); } catch (e) { lsDiag(key, "unparseable JSON; using fallback"); return fb; }
   if (schema.container === "array") {
     if (!Array.isArray(val)) { lsDiag(key, "expected an array, got " + typeof val + "; using fallback"); return fb; }
-    return val.filter(function (item, i) {
+    var items = val.filter(function (item, i) {
       var ok = schema.item === "contribution" ? isContribution(item) : isWatchId(item);
       if (!ok) lsDiag(key, "dropped malformed item #" + i);
       return ok;
     });
+    if (schema.migrateItems) items = items.map(function (x) { return typeof x === "number" ? legacyRid(x) : x; });
+    return items;
   }
   if (!val || typeof val !== "object" || Array.isArray(val)) {
     lsDiag(key, "expected an object, got " + (Array.isArray(val) ? "array" : typeof val) + "; using fallback");
@@ -1784,6 +1787,11 @@ function loadJSON(key) {
       if (isVote(v)) out[k] = v; else lsDiag(key, "key " + k + ": dropped malformed vote");
     }
   });
+  if (schema.migrateKeys) {
+    var out2 = {};
+    Object.keys(out).forEach(function (k) { out2[/^\d+$/.test(k) ? legacyRid(k) : k] = out[k]; });
+    return out2;
+  }
   return out;
 }
 function saveJSON(key, val) {
@@ -1808,24 +1816,107 @@ function reloadLocalState() {
   extraComments = loadJSON(LS_COMMENTS);
   localVotes = loadJSON(LS_VOTES);
   watchlist = loadJSON(LS_WATCH);
-  migrateReactionKeys();
 }
 /* R02-04: reactions are namespaced per entry origin so a local draft can never
    collide with a published entry that happens to share the numeric id:
    rid = "local:<id>" for user drafts, "seed:<id>" for published entries.
-   Legacy bare numeric keys are bound deterministically — ids from Date.now()
-   (>= 1e12) were always local drafts, smaller ids were published entries. */
+   Legacy bare numeric keys are bound deterministically at load time (see
+   loadJSON's migrateKeys/migrateItems) — ids from Date.now() (>= 1e12) were
+   always local drafts, smaller ids were published entries. */
 function rid(e) { return (e && e.local ? "local:" : "seed:") + e.id; }
 function legacyRid(k) { var n = Number(k); return (Number.isFinite(n) && Math.abs(n) >= 1e12) ? "local:" + k : "seed:" + k; }
-function migrateReactionKeys() {
-  var v = {}, c = {};
-  Object.keys(localVotes).forEach(function (k) { v[/^\d+$/.test(k) ? legacyRid(k) : k] = localVotes[k]; });
-  Object.keys(extraComments).forEach(function (k) { c[/^\d+$/.test(k) ? legacyRid(k) : k] = extraComments[k]; });
-  localVotes = v;
-  extraComments = c;
-  watchlist = watchlist.map(function (x) { return typeof x === "number" ? legacyRid(x) : x; });
+/* R02-02: cross-tab write safety.
+   Primary: Web Locks (navigator.locks), exclusive mode (the default; never
+   "steal"), one lock per storage key; the browser auto-releases the lock when
+   the tab closes. Inside the lock the WHOLE write happens: fresh read from
+   storage, apply the change to that fresh value, write, read-back confirm
+   (saveJSON), then release.
+   Fallback when navigator.locks is missing (older browsers, or file:// with no
+   web server): merge by identity — independent records (different ids/keys)
+   union in, while a same-record change (same draft id, same vote/comment key)
+   is a conflict: the write is refused, the bilingual alert is shown and the
+   form stays editable. Nothing is ever silently overwritten. */
+function hasLocks() {
+  try { return !!(navigator.locks && typeof navigator.locks.request === "function"); }
+  catch (e) { return false; }
 }
-migrateReactionKeys();
+function withKeyLock(key, fn) {
+  if (hasLocks()) return navigator.locks.request("floros:" + key, fn);
+  return Promise.resolve().then(fn);
+}
+function assignMemory(key, val) {
+  if (key === LS_CONTRIB) contributions = val;
+  else if (key === LS_COMMENTS) extraComments = val;
+  else if (key === LS_VOTES) localVotes = val;
+  else if (key === LS_WATCH) watchlist = val;
+}
+function saveFailMsg(res) {
+  return t(res === "conflict"
+    ? "Another tab changed this at the same time — nothing was overwritten. Please try again."
+    : "Could not save on this device. Nothing was lost — please try again.");
+}
+/* commitStored(key, base, applyDelta): applyDelta(fresh, base) returns the next
+   value to commit, or null to refuse as a conflict. The write + read-back
+   confirmation happen inside the key lock. Resolves "ok" | "conflict" | "error". */
+function commitStored(key, base, applyDelta) {
+  return withKeyLock(key, function () {
+    var fresh = loadJSON(key);
+    var next = applyDelta(fresh, base);
+    if (next == null) return "conflict";
+    if (!saveJSON(key, next)) return "error";
+    return { committed: next };
+  }).catch(function () { return "error"; }).then(function (res) {
+    if (res && res.committed) { assignMemory(key, res.committed); return "ok"; }
+    return res || "error";
+  });
+}
+function deltaAppendContribution(fresh, base, record) {
+  if (hasLocks()) return fresh.concat([record]);
+  var existing = null;
+  fresh.forEach(function (e) { if (e.id === record.id) existing = e; });
+  if (existing) return JSON.stringify(existing) === JSON.stringify(record) ? fresh : null; // same-record conflict
+  return fresh.concat([record]);
+}
+function deltaSetVote(fresh, base, k, want) {
+  if (!hasLocks() && (k in fresh) && fresh[k] !== base[k] && fresh[k] !== want) return null; // same-key conflict
+  var n = Object.assign({}, fresh);
+  if (want === undefined) delete n[k]; else n[k] = want;
+  return n;
+}
+function deltaAppendComment(fresh, base, k, comment) {
+  if (!(k in fresh)) { var n0 = Object.assign({}, fresh); n0[k] = [comment]; return n0; }
+  var cur = fresh[k], prev = base[k] || [];
+  var same = JSON.stringify(cur) === JSON.stringify(prev);
+  var has = cur.some(function (c) { return JSON.stringify(c) === JSON.stringify(comment); });
+  if (hasLocks()) { var n1 = Object.assign({}, fresh); n1[k] = cur.concat([comment]); return n1; }
+  if (!same && !has) return null; // list changed by another tab: conflict
+  var n2 = Object.assign({}, fresh); n2[k] = has ? cur : cur.concat([comment]); return n2;
+}
+function deltaToggleWatch(fresh, base, k) {
+  var inFresh = fresh.indexOf(k) !== -1;
+  var inBase = base.indexOf(k) !== -1;
+  var want = !inBase;
+  if (!hasLocks()) {
+    if (inFresh === want && inFresh !== inBase) return fresh; // already applied by the other tab
+    if (inFresh !== inBase && inFresh !== want) return null; // conflict
+  }
+  var n = fresh.slice();
+  var fi = n.indexOf(k);
+  if (fi === -1) n.push(k); else n.splice(fi, 1);
+  return n;
+}
+function setVote(entry, val) {
+  var k = rid(entry);
+  var want = localVotes[k] === val ? undefined : val;
+  commitStored(LS_VOTES, localVotes, function (fresh, base) {
+    return deltaSetVote(fresh, base, k, want);
+  }).then(function (res) {
+    if (res !== "ok") { alert(saveFailMsg(res)); return; }
+    var open = map._popup;
+    var latlng = open ? open.getLatLng() : null;
+    if (latlng) map.openPopup(popupNode(entry), latlng);
+  });
+}
 window.addEventListener("storage", function (e) {
   if (e.key === null || [LS_CONTRIB, LS_COMMENTS, LS_VOTES, LS_WATCH].indexOf(e.key) !== -1) {
     reloadLocalState();
@@ -2050,61 +2141,32 @@ function popupNode(entry) {
     var text = (input.value || "").trim();
     if (!text) return;
     var ck = rid(entry);
-    var nextComments = Object.assign({}, extraComments);
-    nextComments[ck] = (extraComments[ck] || []).concat([{ name: "You", text: text }]);
-    if (!saveJSON(LS_COMMENTS, nextComments)) {
-      alert(t("Could not save on this device. Nothing was lost — please try again."));
-      return;
-    }
-    extraComments = nextComments;
-    var open = map._popup;
-    var latlng = open ? open.getLatLng() : null;
-    var node2 = popupNode(entry);
-    if (latlng) map.openPopup(node2, latlng);
+    commitStored(LS_COMMENTS, extraComments, function (fresh, base) {
+      return deltaAppendComment(fresh, base, ck, { name: "You", text: text });
+    }).then(function (res) {
+      if (res !== "ok") { alert(saveFailMsg(res)); return; }
+      var open = map._popup;
+      var latlng = open ? open.getLatLng() : null;
+      var node2 = popupNode(entry);
+      if (latlng) map.openPopup(node2, latlng);
+    });
   });
   var ab = wrap.querySelector("#agree-btn");
-  if (ab) ab.addEventListener("click", function () {
-    var vk = rid(entry);
-    var nextVotes = Object.assign({}, localVotes);
-    if (nextVotes[vk] === "up") delete nextVotes[vk]; else nextVotes[vk] = "up";
-    if (!saveJSON(LS_VOTES, nextVotes)) {
-      alert(t("Could not save on this device. Nothing was lost — please try again."));
-      return;
-    }
-    localVotes = nextVotes;
-    var open = map._popup;
-    var latlng = open ? open.getLatLng() : null;
-    if (latlng) map.openPopup(popupNode(entry), latlng);
-  });
+  if (ab) ab.addEventListener("click", function () { setVote(entry, "up"); });
   var db2 = wrap.querySelector("#disagree-btn");
-  if (db2) db2.addEventListener("click", function () {
-    var vk = rid(entry);
-    var nextVotes = Object.assign({}, localVotes);
-    if (nextVotes[vk] === "down") delete nextVotes[vk]; else nextVotes[vk] = "down";
-    if (!saveJSON(LS_VOTES, nextVotes)) {
-      alert(t("Could not save on this device. Nothing was lost — please try again."));
-      return;
-    }
-    localVotes = nextVotes;
-    var open = map._popup;
-    var latlng = open ? open.getLatLng() : null;
-    if (latlng) map.openPopup(popupNode(entry), latlng);
-  });
+  if (db2) db2.addEventListener("click", function () { setVote(entry, "down"); });
   var fwb = wrap.querySelector("#follow-btn");
   if (fwb) fwb.addEventListener("click", function () {
     var fk = rid(entry);
-    var nextWatch = watchlist.slice();
-    var fi = nextWatch.indexOf(fk);
-    if (fi === -1) nextWatch.push(fk); else nextWatch.splice(fi, 1);
-    if (!saveJSON(LS_WATCH, nextWatch)) {
-      alert(t("Could not save on this device. Nothing was lost — please try again."));
-      return;
-    }
-    watchlist = nextWatch;
-    refreshWatchBtn();
-    var open = map._popup;
-    var latlng = open ? open.getLatLng() : null;
-    if (latlng) map.openPopup(popupNode(entry), latlng);
+    commitStored(LS_WATCH, watchlist, function (fresh, base) {
+      return deltaToggleWatch(fresh, base, fk);
+    }).then(function (res) {
+      if (res !== "ok") { alert(saveFailMsg(res)); return; }
+      refreshWatchBtn();
+      var open = map._popup;
+      var latlng = open ? open.getLatLng() : null;
+      if (latlng) map.openPopup(popupNode(entry), latlng);
+    });
   });
   return wrap;
 }
@@ -2451,18 +2513,17 @@ document.getElementById("submitBtn").addEventListener("click", function () {
     coords: draftPts.map(function (p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; }),
     comments: []
   };
-  /* R02-01: prepare the next value, write it, and only after a confirmed
-     write update memory and UI — on failure the form stays editable */
-  var nextContrib = contributions.concat([entry]);
-  if (!saveJSON(LS_CONTRIB, nextContrib)) {
-    alert(t("Could not save on this device. Nothing was lost — please try again."));
-    return;
-  }
-  contributions = nextContrib;
-  var layer = drawEntry(entry);
-  refreshStats();
-  setTool(tool);
-  layer.openPopup();
+  /* R02-01/R02-02: commitStored runs the whole write inside the key lock
+     (fresh read, apply, write, read-back confirm); memory and UI update only
+     after a confirmed commit — on failure or conflict the form stays editable */
+  commitStored(LS_CONTRIB, contributions, function (fresh, base) {
+    return deltaAppendContribution(fresh, base, entry);
+  }).then(function (res) {
+    if (res !== "ok") { alert(saveFailMsg(res)); return; }
+    var layer = drawEntry(entry);
+    refreshStats();
+    setTool(tool);
+    layer.openPopup();
   /* the review pipeline: show the ready-made email with COPY buttons (works
      with webmail too — see the email panel note above); without sending this,
      the submission stays on the visitor's device */
@@ -2479,9 +2540,10 @@ document.getElementById("submitBtn").addEventListener("click", function () {
     "\n\n(Review note: this submission was drawn on the prototype map.)" +
     "\n\nIF ACCEPTED — ready to paste into entries.geojson (after the last existing feature, add a comma, then this):" +
     "\n" + JSON.stringify(entryToFeature(entry), null, 2);
-  setTimeout(function () {
-    openReceipt("Map submission: " + title, mailBody);
-  }, 400);
+    setTimeout(function () {
+      openReceipt("Map submission: " + title, mailBody);
+    }, 400);
+  });
 });
 
 /* ================= modal views: manifesto, list, inspiration, city promises ================= */
