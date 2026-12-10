@@ -1235,6 +1235,7 @@ var ET = {
   "at least 2": "vähemalt 2",
   "Floros maps Tallinn only (for now) — please draw inside the city, including its outer districts.": "Floros kaardistab praegu ainult Tallinna — palun joonista linna piires, kaasa arvatud äärelinnad.",
   "Give it a name.": "Anna talle nimi.",
+  "Could not save on this device. Nothing was lost — please try again.": "Ei saanud selle seadme mällu salvestada. Midagi ei kadunud — palun proovi uuesti.",
   "One required line — the climate test: how does this idea make Tallinn greener, more climate-resilient, or better for walking and cycling?": "Üks nõutav rida — kliimakatse: kuidas muudab see idee Tallinna rohelisemaks, kliima suhtes vastupidavamaks või jalgsi ja rattaga liikumise paremaks?",
   "One required line — what happens there, and when?": "Üks nõutav rida — mis seal toimub ja millal?",
   "at cursor: ": "kursori juures: ",
@@ -1721,16 +1722,66 @@ fetch("entries.geojson")
   });
 
 /* ================= storage ================= */
-function loadJSON(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key)) || fallback; }
-  catch (e) { return fallback; }
+/* R02: every scc-* value is an explicit JSON document. Writes are confirmed by
+   reading the durable snapshot back before the UI treats them as committed;
+   loads validate the shape and keep valid records, dropping only malformed
+   ones. Legacy plain-string keys (scc-lang, scc-onboarded) stay untouched. */
+function loadJSON(key, fallback, isValid) {
+  var raw;
+  try { raw = localStorage.getItem(key); } catch (e) { return fallback; }
+  if (raw == null) return fallback;
+  var val;
+  try { val = JSON.parse(raw); } catch (e) { return fallback; }
+  if (!isValid) return val || fallback;
+  if (Array.isArray(val)) {
+    var kept = val.filter(isValid);
+    return kept.length === val.length ? val : kept;
+  }
+  if (val && typeof val === "object") {
+    var clean = {}, dropped = false, k;
+    for (k in val) {
+      if (Object.prototype.hasOwnProperty.call(val, k)) {
+        if (isValid(val[k], k)) clean[k] = val[k]; else dropped = true;
+      }
+    }
+    return dropped ? clean : val;
+  }
+  return fallback;
 }
-function saveJSON(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
-var contributions = loadJSON(LS_CONTRIB, []);
-var extraComments = loadJSON(LS_COMMENTS, {});
-var localVotes = loadJSON(LS_VOTES, {});
+function saveJSON(key, val) {
+  var raw;
+  try { raw = JSON.stringify(val); } catch (e) { return false; }
+  try { localStorage.setItem(key, raw); } catch (e) { return false; }
+  try { return localStorage.getItem(key) === raw; } catch (e) { return false; }
+}
+function isContribution(e) {
+  return !!e && typeof e === "object" && typeof e.id === "number" &&
+    typeof e.title === "string" && Array.isArray(e.coords) && e.coords.length > 0;
+}
+function isCommentList(list) {
+  return Array.isArray(list) && list.every(function (c) {
+    return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
+  });
+}
+function isVote(v) { return v === "up" || v === "down"; }
+function isWatchId(v) { return typeof v === "number"; }
+var contributions = loadJSON(LS_CONTRIB, [], isContribution);
+var extraComments = loadJSON(LS_COMMENTS, {}, isCommentList);
+var localVotes = loadJSON(LS_VOTES, {}, isVote);
 var LS_WATCH = "scc-watchlist";
-var watchlist = loadJSON(LS_WATCH, []);
+var watchlist = loadJSON(LS_WATCH, [], isWatchId);
+function reloadLocalState() {
+  contributions = loadJSON(LS_CONTRIB, [], isContribution);
+  extraComments = loadJSON(LS_COMMENTS, {}, isCommentList);
+  localVotes = loadJSON(LS_VOTES, {}, isVote);
+  watchlist = loadJSON(LS_WATCH, [], isWatchId);
+}
+window.addEventListener("storage", function (e) {
+  if (e.key === null || [LS_CONTRIB, LS_COMMENTS, LS_VOTES, LS_WATCH].indexOf(e.key) !== -1) {
+    reloadLocalState();
+    redrawAll(); refreshStats(); updateCounts();
+  }
+});
 function allEntries() { return SEEDS.concat(contributions); }
 
 /* ================= places: several ideas for the same spot =================
@@ -1948,8 +1999,13 @@ function popupNode(entry) {
     var input = wrap.querySelector("#cmt-input");
     var text = (input.value || "").trim();
     if (!text) return;
-    extraComments[entry.id] = (extraComments[entry.id] || []).concat([{ name: "You", text: text }]);
-    saveJSON(LS_COMMENTS, extraComments);
+    var prevComments = extraComments[entry.id] || [];
+    extraComments[entry.id] = prevComments.concat([{ name: "You", text: text }]);
+    if (!saveJSON(LS_COMMENTS, extraComments)) {
+      if (prevComments.length) extraComments[entry.id] = prevComments; else delete extraComments[entry.id];
+      alert(t("Could not save on this device. Nothing was lost — please try again."));
+      return;
+    }
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     var node2 = popupNode(entry);
@@ -1957,16 +2013,26 @@ function popupNode(entry) {
   });
   var ab = wrap.querySelector("#agree-btn");
   if (ab) ab.addEventListener("click", function () {
-    if (localVotes[entry.id] === "up") delete localVotes[entry.id]; else localVotes[entry.id] = "up";
-    saveJSON(LS_VOTES, localVotes);
+    var wasUp = localVotes[entry.id] === "up";
+    if (wasUp) delete localVotes[entry.id]; else localVotes[entry.id] = "up";
+    if (!saveJSON(LS_VOTES, localVotes)) {
+      if (wasUp) localVotes[entry.id] = "up"; else delete localVotes[entry.id];
+      alert(t("Could not save on this device. Nothing was lost — please try again."));
+      return;
+    }
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     if (latlng) map.openPopup(popupNode(entry), latlng);
   });
   var db2 = wrap.querySelector("#disagree-btn");
   if (db2) db2.addEventListener("click", function () {
-    if (localVotes[entry.id] === "down") delete localVotes[entry.id]; else localVotes[entry.id] = "down";
-    saveJSON(LS_VOTES, localVotes);
+    var wasDown = localVotes[entry.id] === "down";
+    if (wasDown) delete localVotes[entry.id]; else localVotes[entry.id] = "down";
+    if (!saveJSON(LS_VOTES, localVotes)) {
+      if (wasDown) localVotes[entry.id] = "down"; else delete localVotes[entry.id];
+      alert(t("Could not save on this device. Nothing was lost — please try again."));
+      return;
+    }
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
     if (latlng) map.openPopup(popupNode(entry), latlng);
@@ -1974,8 +2040,13 @@ function popupNode(entry) {
   var fwb = wrap.querySelector("#follow-btn");
   if (fwb) fwb.addEventListener("click", function () {
     var fi = watchlist.indexOf(entry.id);
-    if (fi === -1) watchlist.push(entry.id); else watchlist.splice(fi, 1);
-    saveJSON(LS_WATCH, watchlist);
+    var wasWatching = fi !== -1;
+    if (!wasWatching) watchlist.push(entry.id); else watchlist.splice(fi, 1);
+    if (!saveJSON(LS_WATCH, watchlist)) {
+      if (wasWatching) watchlist.push(entry.id); else watchlist.splice(watchlist.indexOf(entry.id), 1);
+      alert(t("Could not save on this device. Nothing was lost — please try again."));
+      return;
+    }
     refreshWatchBtn();
     var open = map._popup;
     var latlng = open ? open.getLatLng() : null;
@@ -2325,7 +2396,11 @@ document.getElementById("submitBtn").addEventListener("click", function () {
     comments: []
   };
   contributions.push(entry);
-  saveJSON(LS_CONTRIB, contributions);
+  if (!saveJSON(LS_CONTRIB, contributions)) {
+    contributions.pop();
+    alert(t("Could not save on this device. Nothing was lost — please try again."));
+    return;
+  }
   var layer = drawEntry(entry);
   refreshStats();
   setTool(tool);

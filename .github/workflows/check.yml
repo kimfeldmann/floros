@@ -45,6 +45,9 @@ jobs:
       - name: Run browser smoke (fails loudly if no browser can run)
         run: npm run test:browser
 
+      - name: Run R02 persistence scenarios in the browser (fails loudly if no browser can run)
+        run: npm run test:browser:r02
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4

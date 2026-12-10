@@ -7,7 +7,8 @@
     "validate": "node validate-entries.js entries.geojson",
     "test": "node --test test/*.test.js",
     "serve": "node tools/serve.js",
-    "test:browser": "node tools/browser-smoke.js"
+    "test:browser": "node tools/browser-smoke.js",
+    "test:browser:r02": "node tools/browser-r02.js"
   },
   "devDependencies": {
     "puppeteer": "^24.0.0"

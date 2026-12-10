@@ -1,7 +1,7 @@
 {
-  "recordedAt": "P01 baseline on zhenya-work @ 6d7f21029e0b836b9719a63afcc0cd948e106d58",
+  "recordedAt": "P01 baseline; index.html updated by R02 (explicit owner-directed change) on zhenya-work",
   "files": {
-    "index.html": "f19f7e1c6715ac8c9433c6356874f5942d0f9bc9e4da11cfa80a6e79eaa75637",
+    "index.html": "5de9a566d270f8009aad379a4a6ae830946fc050bb43fca37116addc45d3cf64",
     "entries.geojson": "6dd2ae3e3bf900d7a85289707adf699356fd65d9013d9ffba623190296cd3492",
     "leaflet.js": "3104b526504d0d61fd3099a4521e87f732ccc3174dec54e08de6ba8bde3e15ff",
     "leaflet.css": "14a0da35a37ceeacdf05b22e62758fcc740fcc128bc1ed3fa1fb2395e7398a64"
