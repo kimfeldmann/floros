@@ -1,71 +1,59 @@
 # Floros — отчёт о выполнении (implementation report)
 
-Дата: 2026-12-10 (обновлено после выполнения R02 и полного локального прогона тестов). Репозиторий: `kimfeldmann/floros`. Ветка работы: `zhenya-work`.
-Отчёт составлен по фактическому состоянию локального checkout. Секретов, токенов и реальных контактных данных в отчёте нет.
+Дата: 2026-12-10 (финальный, после исправления пакета P01/R02). Репозиторий: `kimfeldmann/floros`. Ветка работы: `zhenya-work`.
+Секретов, токенов и персональных данных в отчёте нет. Продакшн-сайт (обслуживается из `main`) не изменён.
 
-## 1. Исходное и текущее состояние (факты)
+## 1. Состояние на момент передачи (факты)
 
 | Параметр | Значение | Проверено |
 |---|---|---|
-| Remote | `https://github.com/kimfeldmann/floros` | `git ls-remote --heads origin` |
+| Ветка | `zhenya-work` | `git ls-remote` |
+| HEAD (локальный = remote) | `19668f127bb49783df7172af6defa1286ff3d73f` | `git rev-parse HEAD`, `git ls-remote --heads origin` |
 | `main` (remote) | `b06da90fe1e2ef9369a506dfda0b25d83749b8e8` — не изменялась | `git ls-remote` |
-| `zhenya-work` | remote = local HEAD = `b3f18db75f676261d6e9b89baa8631d38e22af4f` (R02), ветка в синхронизации с origin | `git rev-parse HEAD`, `git ls-remote` |
-| Коммиты ветки поверх main | `6d7f210`, `a27f81d`, `d835281`, `dedf7ea`, `b3f18db` | `git log origin/main..HEAD` |
-| Рабочее дерево | контент байт-в-байт совпадает с HEAD (`git diff` пуст; `git hash-object` == blob HEAD для prod-файлов); неотслеживаемый dev-артефакт `package-lock.json`; этот отчёт — единственный изменённый файл | локально |
-| Пакет инструкций (CODE-агент) | `sha256sum -c manifest.sha256` → 33/33 OK | локально |
-| Продакшн-файлы | `index.html`, `entries.geojson`, `leaflet.js`, `leaflet.css` совпадают с baseline SHA-256 (P01-трипвайр) | `npm test` → 9/9 PASS |
-| Валидация данных | `npm run validate` → PASS: 6 записей, 0 ошибок, 4 предупреждения | локально |
-| Браузерные проверки | PASS локально: headless Chrome/148.0.7778.97 через puppeteer (dev-only) | `npm run test:browser`, `npm run test:browser:r02` |
-| CI / PR | в этой сессии не проверялись (в окружении нет `gh`); по предыдущему отчёту: run `48547758859` на `zhenya-work` — success | — |
-| Локальное окружение | Node v26.15.0, npm 11.21.3, Git 2.56.1.windows.2, Chrome 148.0.7778.97 (кэш puppeteer) | локально |
+| URL ветки | https://github.com/kimfeldmann/floros/tree/zhenya-work | — |
+| URL коммита | https://github.com/kimfeldmann/floros/commit/19668f127bb49783df7172af6defa1286ff3d73f | — |
+| CI run | `48587007314` — conclusion **success**, `head_sha` = `19668f127bb49783df7172af6defa1286ff3d73f` (совпадает с HEAD) | GitHub API |
+| URL CI | https://github.com/kimfeldmann/floros/actions/runs/48587007314 | — |
+| Джобы CI | `validate` success, `test` success, `browser-smoke` success (внутри: test:browser, test:browser:negative, test:browser:r02) | GitHub API |
+| Пакет инструкций | корневой `manifest.sha256` 33/33 OK; пакет исправления `Floros_P01_R02_Fix_Bootstrap/manifest.sha256` 16/16 OK | `sha256sum -c` |
+| Продакшн-файлы | `entries.geojson` не изменялся; `leaflet.js/css` совпадают с baseline; `index.html` — только inline-скрипт + строки переводов | `npm test`, `git diff` |
+| Локальное окружение | Node v26.15.0, npm 11.21.3, Git 2.56.1.windows.2, headless Chrome 148.0.7778.97 (puppeteer) | локально |
 
-## 2. Выполненный объём работ (фактически)
-
-| Пакет | Статус | Факты |
-|---|---|---|
-| P00 (discovery, read-only) | **ВЫПОЛНЕН** | Карта кода составлена: single-file статика (`index.html`), `fetch("entries.geojson")`, Leaflet vendored, permalink `#e/<id>`, localStorage ключи `scc-*`, CI — один workflow. |
-| P01 (dev-only tooling/CI) | **ВЫПОЛНЕН** | `package.json`, `tools/serve.js`, `tools/browser-smoke.js`, `test/` (5 сюит), `.github/workflows/check.yml`, `README.md`, `.gitignore`, `test/fixtures/p01-baseline-sha256.json`. Prod-файлы не тронуты. Коммиты: `a27f81d`, `d835281`, `dedf7ea`. |
-| R02 / P04 (durable persistence) | **ВЫПОЛНЕН, одобрено владельцем** | Коммит `b3f18db`: в `index.html` — валидация shapes при чтении localStorage (сохраняются валидные записи, отбрасываются только битые), подтверждение записи read-back, rollback in-memory + двуязычный alert при сбое записи, cross-tab синхронизация через `storage` event, новая строка перевода EN/ET. Плюс `test/inline-script.test.js`, `tools/browser-r02.js`, шаг CI `test:browser:r02`, обновлённый baseline-fixture. Prod-изменение — только inline-скрипт и одна строка перевода в `index.html`. |
-| P02, P03, P05–P07 (остальная Phase A) | **НЕ ЗАПУСКАЛИСЬ** | План есть в `work-packages.md`; изменений кода нет. |
-| GA (browser gate) | **ЧАСТИЧНО** | R02-сценарии пройдены локально (9/9); полные journeys A–C не прогонялись. |
-| P08–P10 (Phase B), GB | **НЕ ЗАПУСКАЛИСЬ** | — |
-
-### Тесты, запущенные локально в этой сессии (2026-12-10)
+## 2. Тесты (локально на финальном SHA, и те же команды в CI — зелёные)
 
 | Команда | Результат |
 |---|---|
-| `npm install` | OK — 99 пакетов, только dev-зависимости (`node_modules/`, `package-lock.json`); продакшн-сайт не изменён |
-| `npm test` | **PASS 9/9**: parse inline-скриптов index.html; validate-entries PASS на entries.geojson; geojson = FeatureCollection с уникальными id и типизированной геометрией; P01 baseline SHA-256 совпадает; локальный сервер отдаёт index.html и entries.geojson; 404 для отсутствующих и 403 для path traversal; index.html грузит только локальные ассеты; ledger fetch по относительному пути; контейнер карты на месте |
-| `npm run validate` | **PASS**: 6 entries, 0 errors, 4 warnings (id=301: placeholder-текст title/desc; тег вне списка категории; группа "linnhall" из одного элемента) |
-| `npm run test:browser` | **PASS** — Chrome/148.0.7778.97 headless: entries получены (HTTP 200, 6 шт.), карта отрисована (8 paths, 2 markers), console/page errors = 0, внешних запросов нет; favicon 404 — benign |
-| `npm run test:browser:r02` | **PASS 9/9**: storage API present; durable write + read-back совпадает; unserializable (circular) значение отклонено; vote переживает reload; malformed-запись отброшена, валидный sibling сохранён; битый JSON-ключ → fallback; cross-tab `storage` event перезагружает состояние; карта рендерится после recovery; page errors = 0 |
+| `npm test` | **PASS 11/11** (inline-скрипт, валидация geojson, структура geojson, 3 теста P01 baseline, сервер, локальные ассеты, относительный fetch, контейнер карты) |
+| `npm run validate` | **PASS**: 6 entries, 0 errors, 4 прежних предупреждения данных (id=301 placeholders, тег вне категории, группа linnhall) |
+| `npm run test:browser` | **PASS** — Chrome/148.0.7778.97: entries HTTP 200 (6), карта отрисована (8 paths, 2 markers), 0 console/page errors; favicon 404 — benign |
+| `npm run test:browser:negative` | **PASS** — в изолированной копии без обязательного `leaflet.css` smoke даёт единый FAIL: JSON `"status": "FAIL"`, строка `FAIL`, exit 1, без JSON PASS |
+| `npm run test:browser:r02` | **PASS 28/28** — реальные UI-сценарии A1–A4 + lock-trace + fallback-тесты (см. ниже) |
 
-## 3. Покрытие требований R01–R09
+Регрессионное доказательство: тот же `browser-r02.js` на коммите аудита `b3f18db` падает на втором подряд сохранении формы (`stored=1` — задокументированный дефект), на финальном SHA проходит.
 
-| Требование | Статус | Основание |
-|---|---|---|
-| R01 Rendering | UNVERIFIED | T01 не запускался; P03 не выполнялся |
-| R02 Persistence | **VERIFIED (локально)** | `test:browser:r02` 9/9 PASS + `npm test` 9/9 PASS + P01 baseline guard PASS; коммит `b3f18db` в `zhenya-work` |
-| R03 Navigation | UNVERIFIED | T04 не запускался; P05 не выполнялся |
-| R04 GeoJSON | PARTIAL | Базовая валидация ledger PASS (`validate-entries.js` + P01-тесты); T05/T06 не запускались |
-| R05 Export | UNVERIFIED | T06/T07 не запускались; P06 не выполнялся |
-| R06 Review | UNVERIFIED | T08 не запускался; P07 не выполнялся |
-| R07 Locale/A11y | UNVERIFIED | T09/T10 не запускались; P08 не выполнялся |
-| R08 Performance | UNVERIFIED | T11 не запускался; P09 не выполнялся |
-| R09 Operations | UNVERIFIED | T12 не запускался; P10 не выполнялся |
+## 3. Закрытые пункты аудита (9/9)
 
-Гейты GA/GB: **ЧАСТИЧНО / BLOCKED** — R02-сценарии пройдены локально в реальном браузере; полные journeys A–C и финальный re-run не проводились.
+| ID | Статус | Коммит | Кратко |
+|---|---|---|---|
+| P01-01 | DONE | `af440ca` | Исторический baseline восстановлен и защищён тестом; byte-guard обязателен только для immutable-файлов (`entries.geojson`, `leaflet.*`) |
+| P01-02 | DONE | `b4606cb` | Единый статус smoke (JSON + строка + exit code); BLOCKED только при отсутствии среды; favicon-допуск только точный 404; добавлен negative-харнесс в CI |
+| R02-01 | DONE | `70e7511` | Слои карты вынесены из сериализуемых записей (`entryLayers`); запись фиксирует memory/UI только после подтверждённого write; два подряд черновика + третий после reload сохраняются |
+| R02-02 | DONE | `19668f1` | Одобрено владельцем: Web Locks (exclusive, per key) — внутри lock весь write: fresh read, apply, setItem, read-back confirm, release. Fallback без locks (file:// и старые браузеры): merge по identity, конфликт по тому же record отклоняется с двуязычным alert, форма остаётся редактируемой. A4 — две реальные страницы одного контекста: обе записи переживают reload; lock-trace проверяет write+read-back внутри lock; fallback-тесты со stubbed locks проходят |
+| R02-03 | DONE | `0993ce8` | Схема контейнера на ключ; валидация per item; healthy siblings и отдельные комментарии сохраняются; диагностика в `LS_DIAG`; legacy round-trip стабилен |
+| R02-04 | DONE | `72d1956` | Реакции namespaced (`local:`/`seed:` + id), legacy-ключи мигрируют детерминированно; copy-write-commit; отказ записи сохраняет прежнее значение в памяти, DOM и storage |
+| R02-05 | DONE | `a1074f5` | Успешный `setItem` = подтверждённая запись; read-back — только диагностика; retry не создаёт дубликатов |
+| R02-06 | DONE | `a11904a` | Браузерный suite гоняет реальные сценарии формы/карты/popup (A1–A4), включён в CI; на старом SHA падает, на новом проходит |
+| DOC-01 | DONE | этот файл | Этот отчёт на принятом SHA с URL ветки/коммита/CI и совпадающим `head_sha` |
 
-## 4. Реестр предупреждений, регрессий и блокеров
+Коммиты пакета: `3037525` (импорт пакета Zhenya), `2c9718e` (housekeeping), далее по одному коммиту на пункт.
 
-1. **Браузерные проверки больше не BLOCKED локально**: headless Chrome установлен через `npx puppeteer browsers install chrome` (dev-only, живёт в кэше puppeteer вне репозитория). `test:browser` и `test:browser:r02` — PASS.
-2. **Предупреждения данных** (не ошибки, без изменений): 4 warnings `validate-entries.js` — id=301 placeholder-текст ("[name]", "…"), тег вне списка категории, группа "linnhall" из одного элемента. Данные не менялись.
-3. **Benign**: 404 на `favicon.ico` в браузерном smoke — не считается падением.
-4. `package-lock.json` создан `npm install` (dev-only, не закоммичен). Prod-сайт не изменён: prod-файлы байт-в-байт совпадают с коммитом `b3f18db`.
-5. **Замечание по line endings**: на Windows с `core.autocrlf=true` checkout отдаёт CRLF, из-за чего P01-baseline и `manifest.sha256` считались от LF-блобов и падали. Локально выставлен `core.autocrlf=false`, worktree выровнен по блобам HEAD (контент идентичен, `git diff` пуст, manifest 33/33 OK, `npm test` 9/9). Рекомендуется зафиксировать это в `.gitattributes` при следующем изменения репозитория.
-6. **Регрессий не обнаружено**: `npm test` 9/9 PASS, оба браузерных теста PASS, prod-файлы совпадают с baseline.
-7. CI/PR в этой сессии не проверялись (нет `gh` в окружении) — факт из предыдущего отчёта не опровергнут, но и не подтверждён заново.
+## 4. Предупреждения и блокеры
+
+1. Предупреждения данных (4) — прежние, не ошибки; данные не менялись.
+2. BLOCKED больше нет: браузерные проверки выполняются и локально (puppeteer Chrome 148), и в CI.
+3. Замечание по line endings: на Windows checkout с `core.autocrlf=true` даёт CRLF, а baseline-хеши записаны от LF-блобов; локально выставлен `core.autocrlf=false`. Рекомендуется закрепить через `.gitattributes` при следующем изменении репозитория.
+4. Открытых блокеров нет. Merge/deploy/релиз не выполнялись; живой сайт обслуживается из `main` и не затронут.
 
 ## 5. Следующий шаг
 
-R02 выполнен и одобрен владельцем; коммит `b3f18db` уже в `origin/zhenya-work`. В этой сессии коммитов и push не выполнялось. Далее по плану `work-packages.md`: P02 (валидация/нормализация ledger, coordinate adapter) — после подтверждения владельца. Merge/deploy/релиз не выполнялись и не планируются без отдельной команды.
+Пакет P01/R02 закрыт и передан на `zhenya-work` @ `19668f1` с зелёным CI. Дальнейшая работа (остальные Phase A / GA / GB) — по отдельной команде владельца.
