@@ -1645,6 +1645,9 @@ osmTiles.on("tileerror", function () {
    the maker edits THAT file only — never this code. GeoJSON stores coordinates
    as [longitude, latitude]; Leaflet wants [latitude, longitude], hence the swap. */
 var SEEDS = [];
+/* Runtime map layers, keyed by entry id. Kept OUT of the entry objects so the
+   serialized records stay plain JSON (R02-01). */
+var entryLayers = {};
 function featureToEntry(f) {
   var g = f.geometry, p = f.properties, coords;
   if (g.type === "Point") {
@@ -1694,12 +1697,13 @@ function entryToFeature(e) {
 /* v2.1 fly-to: pan to an entry and open its popup — used by the search list,
    the reading room, and a permalink arriving in the URL */
 function flyToEntry(e) {
-  if (!e || !e._layer) return;
+  var layer = e && entryLayers[e.id];
+  if (!layer) return;
   closeModal();
   map.closePopup();
   if (e.type === "pin") map.flyTo(e.coords[0], 16);
-  else map.flyToBounds(e._layer.getBounds(), { maxZoom: 16 });
-  setTimeout(function () { if (e._layer) e._layer.openPopup(); }, 900);
+  else map.flyToBounds(layer.getBounds(), { maxZoom: 16 });
+  setTimeout(function () { var l = entryLayers[e.id]; if (l) l.openPopup(); }, 900);
 }
 /* permalinks: #e/<id> written by popupNode when a popup opens, honoured here
    on arrival (run once the entries file has drawn its markers) */
@@ -2119,11 +2123,12 @@ function drawEntry(entry) {
   }
   layer.bindPopup(popupNode(entry));
   layer.bindTooltip(entry.title + (entry.status === 3 ? t(" — HAPPENING") : ""), { direction: "top", offset: [0, -6], sticky: true });
-  entry._layer = layer;
+  entryLayers[entry.id] = layer;
   layerGroupOf(entry).addLayer(layer);
   return layer;
 }
 function redrawAll() {
+  entryLayers = {};
   Object.keys(CATS).forEach(function (k) { catLayers[k].clearLayers(); });
   unknownLayer.clearLayers();
   placeStacks(allEntries()).forEach(function (stack) {
@@ -2395,12 +2400,14 @@ document.getElementById("submitBtn").addEventListener("click", function () {
     coords: draftPts.map(function (p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; }),
     comments: []
   };
-  contributions.push(entry);
-  if (!saveJSON(LS_CONTRIB, contributions)) {
-    contributions.pop();
+  /* R02-01: prepare the next value, write it, and only after a confirmed
+     write update memory and UI — on failure the form stays editable */
+  var nextContrib = contributions.concat([entry]);
+  if (!saveJSON(LS_CONTRIB, nextContrib)) {
     alert(t("Could not save on this device. Nothing was lost — please try again."));
     return;
   }
+  contributions = nextContrib;
   var layer = drawEntry(entry);
   refreshStats();
   setTool(tool);
