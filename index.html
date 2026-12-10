@@ -1726,31 +1726,65 @@ fetch("entries.geojson")
   });
 
 /* ================= storage ================= */
-/* R02: every scc-* value is an explicit JSON document. Writes are confirmed by
-   reading the durable snapshot back before the UI treats them as committed;
-   loads validate the shape and keep valid records, dropping only malformed
-   ones. Legacy plain-string keys (scc-lang, scc-onboarded) stay untouched. */
-function loadJSON(key, fallback, isValid) {
+/* R02 (fixed): every scc-* value is an explicit JSON document with a declared
+   container schema per key. Loads validate per item — healthy siblings and
+   individual comments survive one malformed neighbour — and record
+   diagnostics in LS_DIAG. Legacy plain-string keys (scc-lang, scc-onboarded)
+   stay untouched. */
+var LS_DIAG = {};
+function lsDiag(key, msg) { (LS_DIAG[key] = LS_DIAG[key] || []).push(msg); }
+var LS_SCHEMAS = {
+  "scc-contributions": { container: "array", item: "contribution", fallback: [] },
+  "scc-comments": { container: "object", value: "commentList", fallback: {} },
+  "scc-votes": { container: "object", value: "vote", fallback: {} },
+  "scc-watchlist": { container: "array", item: "watchId", fallback: [] }
+};
+function isContribution(e) {
+  return !!e && typeof e === "object" && !Array.isArray(e) && typeof e.id === "number" &&
+    typeof e.title === "string" && Array.isArray(e.coords) && e.coords.length > 0;
+}
+function isComment(c) {
+  return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
+}
+function isVote(v) { return v === "up" || v === "down"; }
+function isWatchId(v) { return typeof v === "number"; }
+function loadJSON(key) {
+  var schema = LS_SCHEMAS[key];
+  if (!schema) return undefined;
+  var fb = schema.fallback;
+  LS_DIAG[key] = [];
   var raw;
-  try { raw = localStorage.getItem(key); } catch (e) { return fallback; }
-  if (raw == null) return fallback;
+  try { raw = localStorage.getItem(key); } catch (e) { lsDiag(key, "read error: " + e); return fb; }
+  if (raw == null) return fb;
   var val;
-  try { val = JSON.parse(raw); } catch (e) { return fallback; }
-  if (!isValid) return val || fallback;
-  if (Array.isArray(val)) {
-    var kept = val.filter(isValid);
-    return kept.length === val.length ? val : kept;
+  try { val = JSON.parse(raw); } catch (e) { lsDiag(key, "unparseable JSON; using fallback"); return fb; }
+  if (schema.container === "array") {
+    if (!Array.isArray(val)) { lsDiag(key, "expected an array, got " + typeof val + "; using fallback"); return fb; }
+    return val.filter(function (item, i) {
+      var ok = schema.item === "contribution" ? isContribution(item) : isWatchId(item);
+      if (!ok) lsDiag(key, "dropped malformed item #" + i);
+      return ok;
+    });
   }
-  if (val && typeof val === "object") {
-    var clean = {}, dropped = false, k;
-    for (k in val) {
-      if (Object.prototype.hasOwnProperty.call(val, k)) {
-        if (isValid(val[k], k)) clean[k] = val[k]; else dropped = true;
-      }
+  if (!val || typeof val !== "object" || Array.isArray(val)) {
+    lsDiag(key, "expected an object, got " + (Array.isArray(val) ? "array" : typeof val) + "; using fallback");
+    return fb;
+  }
+  var out = {};
+  Object.keys(val).forEach(function (k) {
+    var v = val[k];
+    if (schema.value === "commentList") {
+      if (!Array.isArray(v)) { lsDiag(key, "key " + k + ": expected a comment list, dropped"); return; }
+      out[k] = v.filter(function (c, i) {
+        var ok = isComment(c);
+        if (!ok) lsDiag(key, "key " + k + ": dropped malformed comment #" + i);
+        return ok;
+      });
+    } else if (schema.value === "vote") {
+      if (isVote(v)) out[k] = v; else lsDiag(key, "key " + k + ": dropped malformed vote");
     }
-    return dropped ? clean : val;
-  }
-  return fallback;
+  });
+  return out;
 }
 function saveJSON(key, val) {
   var raw;
@@ -1758,27 +1792,16 @@ function saveJSON(key, val) {
   try { localStorage.setItem(key, raw); } catch (e) { return false; }
   try { return localStorage.getItem(key) === raw; } catch (e) { return false; }
 }
-function isContribution(e) {
-  return !!e && typeof e === "object" && typeof e.id === "number" &&
-    typeof e.title === "string" && Array.isArray(e.coords) && e.coords.length > 0;
-}
-function isCommentList(list) {
-  return Array.isArray(list) && list.every(function (c) {
-    return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
-  });
-}
-function isVote(v) { return v === "up" || v === "down"; }
-function isWatchId(v) { return typeof v === "number"; }
-var contributions = loadJSON(LS_CONTRIB, [], isContribution);
-var extraComments = loadJSON(LS_COMMENTS, {}, isCommentList);
-var localVotes = loadJSON(LS_VOTES, {}, isVote);
+var contributions = loadJSON(LS_CONTRIB);
+var extraComments = loadJSON(LS_COMMENTS);
+var localVotes = loadJSON(LS_VOTES);
 var LS_WATCH = "scc-watchlist";
-var watchlist = loadJSON(LS_WATCH, [], isWatchId);
+var watchlist = loadJSON(LS_WATCH);
 function reloadLocalState() {
-  contributions = loadJSON(LS_CONTRIB, [], isContribution);
-  extraComments = loadJSON(LS_COMMENTS, {}, isCommentList);
-  localVotes = loadJSON(LS_VOTES, {}, isVote);
-  watchlist = loadJSON(LS_WATCH, [], isWatchId);
+  contributions = loadJSON(LS_CONTRIB);
+  extraComments = loadJSON(LS_COMMENTS);
+  localVotes = loadJSON(LS_VOTES);
+  watchlist = loadJSON(LS_WATCH);
 }
 window.addEventListener("storage", function (e) {
   if (e.key === null || [LS_CONTRIB, LS_COMMENTS, LS_VOTES, LS_WATCH].indexOf(e.key) !== -1) {
