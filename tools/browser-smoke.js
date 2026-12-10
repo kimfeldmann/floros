@@ -3,10 +3,23 @@ const path = require("node:path");
 const { createStaticServer } = require("./serve");
 
 const BLOCKED_EXIT = 3;
+const FAIL_EXIT = 1;
+
+// One result, three consistent views: machine-readable JSON, a summary line,
+// and the exit code. BLOCKED is reserved for a missing environment (no
+// puppeteer, no launchable Chromium, server cannot start); once the browser
+// is running, every failure is a real FAIL.
+function emit(status, result, line) {
+  result.status = status;
+  result.tool = "browser-smoke";
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  process.stdout.write(`${status}\tbrowser-smoke\t${line}\n`);
+  if (status === "BLOCKED") process.exit(BLOCKED_EXIT);
+  if (status === "FAIL") process.exitCode = FAIL_EXIT;
+}
 
 function blocked(reason) {
-  process.stdout.write(`BLOCKED\tbrowser-smoke\t${reason}\n`);
-  process.exit(BLOCKED_EXIT);
+  emit("BLOCKED", { reason }, reason);
 }
 
 async function main() {
@@ -17,9 +30,15 @@ async function main() {
     blocked("puppeteer is not installed (run `npm install` first); no browser checks were executed");
   }
 
-  const root = path.resolve(__dirname, "..");
+  // FLOROS_SMOKE_ROOT lets the negative harness point the smoke at an
+  // isolated broken copy of the site without touching the real tree.
+  const root = process.env.FLOROS_SMOKE_ROOT || path.resolve(__dirname, "..");
+  const repoDir = path.resolve(__dirname, "..");
   const server = createStaticServer(root);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const base = `http://127.0.0.1:${server.address().port}`;
 
   let browser;
@@ -33,6 +52,7 @@ async function main() {
     blocked(`Chromium could not be launched: ${String(err.message).split("\n")[0]}`);
   }
 
+  const failures = [];
   try {
     const page = await browser.newPage();
     const consoleErrors = [];
@@ -45,8 +65,13 @@ async function main() {
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     page.on("response", (res) => {
       if (res.status() >= 400) {
-        const target = res.url().startsWith(base) ? failedLocal : failedExternal;
-        target.push(`${res.status()} ${res.url()}`);
+        // Only an exact local favicon 404 is allowed; any other HTTP failure,
+        // on any path (favicon included), counts against the smoke.
+        const allowed =
+          res.status() === 404 && res.url().startsWith(base) &&
+          new URL(res.url()).pathname === "/favicon.ico";
+        const entry = `${res.status()} ${res.url()}` + (allowed ? " (allowed favicon 404)" : "");
+        (res.url().startsWith(base) ? failedLocal : failedExternal).push(entry);
       }
     });
 
@@ -59,11 +84,15 @@ async function main() {
       { timeout: 30000 }
     );
 
-    const failedLocalCore = failedLocal.filter((entry) => !entry.endsWith("/favicon.ico"));
-    const benignConsole = consoleErrors.filter(
-      (entry) => /^Failed to load resource/.test(entry) && failedLocalCore.length === 0
-    );
-    const realConsoleErrors = consoleErrors.filter((entry) => !benignConsole.includes(entry));
+    const badLocal = failedLocal.filter((e) => !e.includes("(allowed favicon 404)"));
+    const allowedFavicon = failedLocal.filter((e) => e.includes("(allowed favicon 404)"));
+    // "Failed to load resource" console noise is benign only when the sole
+    // failed request is the allowed favicon 404 and nothing else failed.
+    const benignConsole =
+      badLocal.length === 0 && failedExternal.length === 0 && pageErrors.length === 0 && allowedFavicon.length > 0
+        ? consoleErrors.filter((m) => /^Failed to load resource/.test(m))
+        : [];
+    const realConsoleErrors = consoleErrors.filter((m) => !benignConsole.includes(m));
 
     const entries = await page.evaluate(async () => {
       const res = await fetch("entries.geojson");
@@ -76,33 +105,47 @@ async function main() {
     }));
     const version = await browser.version();
 
-    const artifactsDir = path.join(root, "artifacts");
+    const artifactsDir = path.join(repoDir, "artifacts");
     fs.mkdirSync(artifactsDir, { recursive: true });
     await page.screenshot({ path: path.join(artifactsDir, "p01-browser-smoke.png"), fullPage: true });
 
-    const result = {
-      status: "PASS",
+    if (entries.status !== 200) failures.push(`entries.geojson returned HTTP ${entries.status}`);
+    if (entries.count <= 0) failures.push("no entries parsed from entries.geojson");
+    if (rendered.paths + rendered.markers === 0) failures.push("map rendered no paths or markers");
+    failures.push(...realConsoleErrors.map((m) => `console: ${m}`));
+    failures.push(...pageErrors.map((m) => `pageerror: ${m}`));
+    failures.push(...badLocal.map((m) => `local request failed: ${m}`));
+    failures.push(...failedExternal.map((m) => `external request failed: ${m}`));
+
+    emit(failures.length ? "FAIL" : "PASS", {
       browser: version,
       url: `${base}/index.html`,
       entries,
       rendered,
       consoleErrors: realConsoleErrors,
       pageErrors,
-      failedLocalRequests: failedLocalCore,
+      failedLocalRequests: failedLocal,
       failedExternalRequests: failedExternal,
-      benign: { favicon404: failedLocal.filter((entry) => entry.endsWith("/favicon.ico")), consoleNoise: benignConsole }
-    };
-    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-
-    const failures = [...realConsoleErrors, ...pageErrors, ...failedLocalCore];
-    if (entries.status !== 200 || entries.count <= 0 || rendered.paths + rendered.markers === 0 || failures.length > 0) {
-      process.stdout.write(`FAIL\tbrowser-smoke\t${failures.length} problem(s); see report above\n`);
-      process.exitCode = 1;
-    }
+      benign: { favicon404: allowedFavicon, consoleNoise: benignConsole },
+      failures
+    }, failures.length ? failures.join(" | ") : "ok");
+  } catch (err) {
+    // The browser is running, so this is a genuine smoke failure (e.g. the
+    // map never appeared because a required resource is missing), not a
+    // missing environment.
+    const message = String(err && err.message || err).split("\n")[0];
+    let version = null;
+    try { version = await browser.version(); } catch (e) {}
+    emit("FAIL", { browser: version, url: base, error: message, failures: [message] },
+      message);
   } finally {
-    await browser.close();
+    await browser.close().catch(() => {});
     server.close();
   }
 }
 
-main().catch((err) => blocked(`unexpected failure: ${String(err.message).split("\n")[0]}`));
+main().catch((err) => {
+  // Only reached before the browser started (e.g. server listen failure):
+  // that is an environment problem.
+  blocked(`environment failure before browser start: ${String(err && err.message || err).split("\n")[0]}`);
+});

@@ -8,7 +8,8 @@
     "test": "node --test test/*.test.js",
     "serve": "node tools/serve.js",
     "test:browser": "node tools/browser-smoke.js",
-    "test:browser:r02": "node tools/browser-r02.js"
+    "test:browser:r02": "node tools/browser-r02.js",
+    "test:browser:negative": "node tools/browser-smoke-negative.js"
   },
   "devDependencies": {
     "puppeteer": "^24.0.0"
