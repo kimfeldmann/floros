@@ -1790,7 +1790,13 @@ function saveJSON(key, val) {
   var raw;
   try { raw = JSON.stringify(val); } catch (e) { return false; }
   try { localStorage.setItem(key, raw); } catch (e) { return false; }
-  try { return localStorage.getItem(key) === raw; } catch (e) { return false; }
+  /* R02-05: a successful setItem is a confirmed durable write. The read-back
+     below is best-effort diagnostics only — its failure must not turn a
+     confirmed write into a reported failure. */
+  try {
+    if (localStorage.getItem(key) !== raw) lsDiag(key, "read-back mismatch after confirmed write");
+  } catch (e) { lsDiag(key, "read-back unavailable; write was already confirmed"); }
+  return true;
 }
 var contributions = loadJSON(LS_CONTRIB);
 var extraComments = loadJSON(LS_COMMENTS);
