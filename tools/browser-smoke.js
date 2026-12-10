@@ -89,7 +89,7 @@ async function main() {
       consoleErrors: realConsoleErrors,
       pageErrors,
       failedLocalRequests: failedLocalCore,
-      failedExternalRequests,
+      failedExternalRequests: failedExternal,
       benign: { favicon404: failedLocal.filter((entry) => entry.endsWith("/favicon.ico")), consoleNoise: benignConsole }
     };
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
