@@ -13,3 +13,42 @@ jobs:
 
       - name: Run the Floros data checker
         run: node validate-entries.js entries.geojson
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run dev test suite (node:test, no browser needed)
+        run: npm test
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dev dependencies (puppeteer downloads a supported Chromium)
+        run: npm install
+
+      - name: Run browser smoke (fails loudly if no browser can run)
+        run: npm run test:browser
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-smoke-evidence
+          path: artifacts/
+          if-no-files-found: warn
