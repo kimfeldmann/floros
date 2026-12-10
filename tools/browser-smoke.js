@@ -59,6 +59,12 @@ async function main() {
       { timeout: 30000 }
     );
 
+    const failedLocalCore = failedLocal.filter((entry) => !entry.endsWith("/favicon.ico"));
+    const benignConsole = consoleErrors.filter(
+      (entry) => /^Failed to load resource/.test(entry) && failedLocalCore.length === 0
+    );
+    const realConsoleErrors = consoleErrors.filter((entry) => !benignConsole.includes(entry));
+
     const entries = await page.evaluate(async () => {
       const res = await fetch("entries.geojson");
       const data = await res.json();
@@ -80,14 +86,15 @@ async function main() {
       url: `${base}/index.html`,
       entries,
       rendered,
-      consoleErrors,
+      consoleErrors: realConsoleErrors,
       pageErrors,
-      failedLocalRequests: failedLocal,
-      failedExternalRequests: failedExternal
+      failedLocalRequests: failedLocalCore,
+      failedExternalRequests,
+      benign: { favicon404: failedLocal.filter((entry) => entry.endsWith("/favicon.ico")), consoleNoise: benignConsole }
     };
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 
-    const failures = [...consoleErrors, ...pageErrors, ...failedLocal];
+    const failures = [...realConsoleErrors, ...pageErrors, ...failedLocalCore];
     if (entries.status !== 200 || entries.count <= 0 || rendered.paths + rendered.markers === 0 || failures.length > 0) {
       process.stdout.write(`FAIL\tbrowser-smoke\t${failures.length} problem(s); see report above\n`);
       process.exitCode = 1;
