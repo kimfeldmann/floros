@@ -1718,11 +1718,13 @@ fetch("entries.geojson")
   .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
   .then(function (gj) {
     SEEDS = (gj.features || []).map(featureToEntry);
+    normalizeReactions(); /* now that published ids are known, bind legacy keys */
     redrawAll(); refreshStats(); updateCounts();
     openFromHash();
   })
   .catch(function (err) {
     console.warn("entries.geojson could not be loaded:", err);
+    normalizeReactions(); /* no published ids known: documented magnitude rule applies */
     document.getElementById("datawarn").style.display = "block";
   });
 
@@ -1733,67 +1735,112 @@ fetch("entries.geojson")
    diagnostics in LS_DIAG. Legacy plain-string keys (scc-lang, scc-onboarded)
    stay untouched. */
 var LS_DIAG = {};
+/* LS_STATE records the last load verdict per key so a writer can tell apart
+   "key absent", "healthy", "partially valid", "corrupt container" and a
+   "read error" — they are NOT interchangeable (R02-03). */
+var LS_STATE = {};
 function lsDiag(key, msg) { (LS_DIAG[key] = LS_DIAG[key] || []).push(msg); }
 var LS_SCHEMAS = {
   "scc-contributions": { container: "array", item: "contribution", fallback: [] },
-  "scc-comments": { container: "object", value: "commentList", fallback: {}, migrateKeys: true },
-  "scc-votes": { container: "object", value: "vote", fallback: {}, migrateKeys: true },
-  "scc-watchlist": { container: "array", item: "watchId", fallback: [], migrateItems: true }
+  "scc-comments": { container: "object", value: "commentList", fallback: {} },
+  "scc-votes": { container: "object", value: "vote", fallback: {} },
+  "scc-watchlist": { container: "array", item: "watchId", fallback: [] }
 };
+/* Geometry is checked against the actually supported types: pin (1 point),
+   line (>=2 points), area (>=3 points); every point is a [lat,lng] pair of
+   finite numbers (1e400 parses to Infinity and is rejected here). */
+function validCoords(type, coords) {
+  if (!Array.isArray(coords)) return false;
+  var need = type === "pin" ? 1 : type === "line" ? 2 : 3;
+  if (coords.length < need) return false;
+  return coords.every(function (p) {
+    return Array.isArray(p) && p.length === 2 &&
+      typeof p[0] === "number" && typeof p[1] === "number" &&
+      isFinite(p[0]) && isFinite(p[1]);
+  });
+}
 function isContribution(e) {
   return !!e && typeof e === "object" && !Array.isArray(e) && typeof e.id === "number" &&
-    typeof e.title === "string" && Array.isArray(e.coords) && e.coords.length > 0;
+    typeof e.title === "string" &&
+    (e.type === "pin" || e.type === "line" || e.type === "area") &&
+    validCoords(e.type, e.coords);
 }
 function isComment(c) {
   return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
 }
 function isVote(v) { return v === "up" || v === "down"; }
 function isWatchId(v) { return typeof v === "number" || (typeof v === "string" && /^(local|seed):\d+$/.test(v)); }
-function loadJSON(key) {
+/* loadJSONEx(key) -> { status, value, raw } with status one of
+   "absent" | "ok" | "partial" | "corrupt" | "error".
+   - "error":   the read itself threw — value is the fallback, raw is null and
+                the original bytes in storage are untouched;
+   - "corrupt": container unparseable / wrong type — original bytes kept;
+   - "partial": container parsed but some items were dropped (diag recorded);
+   - "ok":      everything valid;
+   - "absent":  key missing.
+   loadJSON(key) keeps the old convenience shape (just the value) for UI code. */
+function loadJSONEx(key) {
   var schema = LS_SCHEMAS[key];
-  if (!schema) return undefined;
+  if (!schema) return { status: "absent", value: undefined, raw: null };
   var fb = schema.fallback;
   LS_DIAG[key] = [];
   var raw;
-  try { raw = localStorage.getItem(key); } catch (e) { lsDiag(key, "read error: " + e); return fb; }
-  if (raw == null) return fb;
+  try { raw = localStorage.getItem(key); } catch (e) {
+    LS_STATE[key] = "error";
+    lsDiag(key, "read error: " + e);
+    return { status: "error", value: fb, raw: null };
+  }
+  if (raw == null) { LS_STATE[key] = "absent"; return { status: "absent", value: fb, raw: null }; }
   var val;
-  try { val = JSON.parse(raw); } catch (e) { lsDiag(key, "unparseable JSON; using fallback"); return fb; }
+  try { val = JSON.parse(raw); } catch (e) {
+    LS_STATE[key] = "corrupt";
+    lsDiag(key, "unparseable JSON; original bytes kept in storage, writes refused until explicit recovery");
+    return { status: "corrupt", value: fb, raw: raw };
+  }
+  var dropped = 0;
   if (schema.container === "array") {
-    if (!Array.isArray(val)) { lsDiag(key, "expected an array, got " + typeof val + "; using fallback"); return fb; }
+    if (!Array.isArray(val)) {
+      LS_STATE[key] = "corrupt";
+      lsDiag(key, "expected an array, got " + typeof val + "; original bytes kept, writes refused");
+      return { status: "corrupt", value: fb, raw: raw };
+    }
     var items = val.filter(function (item, i) {
       var ok = schema.item === "contribution" ? isContribution(item) : isWatchId(item);
-      if (!ok) lsDiag(key, "dropped malformed item #" + i);
+      if (!ok) { lsDiag(key, "dropped malformed item #" + i); dropped++; }
       return ok;
     });
-    if (schema.migrateItems) items = items.map(function (x) { return typeof x === "number" ? legacyRid(x) : x; });
-    return items;
+    if (schema.item === "contribution") {
+      /* origin comes from the actual source of record: everything in
+         scc-contributions is a local draft, with or without a legacy flag */
+      items = items.map(function (x) { if (x.local !== true) x.local = true; return x; });
+    }
+    LS_STATE[key] = dropped ? "partial" : "ok";
+    return { status: LS_STATE[key], value: items, raw: raw };
   }
   if (!val || typeof val !== "object" || Array.isArray(val)) {
-    lsDiag(key, "expected an object, got " + (Array.isArray(val) ? "array" : typeof val) + "; using fallback");
-    return fb;
+    LS_STATE[key] = "corrupt";
+    lsDiag(key, "expected an object, got " + (Array.isArray(val) ? "array" : typeof val) + "; original bytes kept, writes refused");
+    return { status: "corrupt", value: fb, raw: raw };
   }
   var out = {};
   Object.keys(val).forEach(function (k) {
     var v = val[k];
     if (schema.value === "commentList") {
-      if (!Array.isArray(v)) { lsDiag(key, "key " + k + ": expected a comment list, dropped"); return; }
-      out[k] = v.filter(function (c, i) {
+      if (!Array.isArray(v)) { lsDiag(key, "key " + k + ": expected a comment list, dropped"); dropped++; return; }
+      var kept = v.filter(function (c, i) {
         var ok = isComment(c);
-        if (!ok) lsDiag(key, "key " + k + ": dropped malformed comment #" + i);
+        if (!ok) { lsDiag(key, "key " + k + ": dropped malformed comment #" + i); dropped++; }
         return ok;
       });
+      out[k] = kept;
     } else if (schema.value === "vote") {
-      if (isVote(v)) out[k] = v; else lsDiag(key, "key " + k + ": dropped malformed vote");
+      if (isVote(v)) out[k] = v; else { lsDiag(key, "key " + k + ": dropped malformed vote"); dropped++; }
     }
   });
-  if (schema.migrateKeys) {
-    var out2 = {};
-    Object.keys(out).forEach(function (k) { out2[/^\d+$/.test(k) ? legacyRid(k) : k] = out[k]; });
-    return out2;
-  }
-  return out;
+  LS_STATE[key] = dropped ? "partial" : "ok";
+  return { status: LS_STATE[key], value: out, raw: raw };
 }
+function loadJSON(key) { return loadJSONEx(key).value; }
 function saveJSON(key, val) {
   var raw;
   try { raw = JSON.stringify(val); } catch (e) { return false; }
@@ -1811,11 +1858,50 @@ var extraComments = loadJSON(LS_COMMENTS);
 var localVotes = loadJSON(LS_VOTES);
 var LS_WATCH = "scc-watchlist";
 var watchlist = loadJSON(LS_WATCH);
+/* R02-04: legacy bare numeric reaction keys are bound to the PROVEN owner.
+   A key matching a local draft id (scc-contributions record) is local; a key
+   matching a published id (entries.geojson) is a seed; a key matching BOTH is
+   ambiguous and stays unassigned (kept as-is, diag recorded) for manual
+   recovery — never auto-assigned. Unknown keys fall back to the documented
+   magnitude rule: ids >= 1e12 are Date.now() local drafts, smaller ones were
+   published entries. */
+function resolveLegacyKey(containerKey, k) {
+  if (!/^\d+$/.test(k)) return k;
+  var inContrib = contributions.some(function (e) { return String(e.id) === k; });
+  var inSeeds = SEEDS.some(function (e) { return String(e.id) === k; });
+  if (inContrib && inSeeds) {
+    lsDiag(containerKey, "ambiguous legacy key " + k + " (matches a local draft AND a published entry); left unassigned");
+    return k;
+  }
+  if (inContrib) return "local:" + k;
+  if (inSeeds) return "seed:" + k;
+  return legacyRid(k);
+}
+function remapLegacyKeys(containerKey, obj) {
+  var out = {};
+  Object.keys(obj).forEach(function (k) { out[resolveLegacyKey(containerKey, k)] = obj[k]; });
+  return out;
+}
+function normalizeReactions() {
+  extraComments = remapLegacyKeys(LS_COMMENTS, extraComments);
+  localVotes = remapLegacyKeys(LS_VOTES, localVotes);
+  watchlist = watchlist.map(function (x) {
+    return typeof x === "number" ? resolveLegacyKey(LS_WATCH, String(x)) : x;
+  });
+}
+/* the same normalization a writer must apply to its fresh snapshot, so memory,
+   the fresh read and the committed value all use the same namespaced keys */
+function normalizeLoadedValue(key, value) {
+  if (key === LS_COMMENTS || key === LS_VOTES) return remapLegacyKeys(key, value);
+  if (key === LS_WATCH) return value.map(function (x) { return typeof x === "number" ? resolveLegacyKey(key, String(x)) : x; });
+  return value;
+}
 function reloadLocalState() {
   contributions = loadJSON(LS_CONTRIB);
   extraComments = loadJSON(LS_COMMENTS);
   localVotes = loadJSON(LS_VOTES);
   watchlist = loadJSON(LS_WATCH);
+  normalizeReactions();
 }
 /* R02-04: reactions are namespaced per entry origin so a local draft can never
    collide with a published entry that happens to share the numeric id:
@@ -1858,11 +1944,36 @@ function saveFailMsg(res) {
 /* commitStored(key, base, applyDelta): applyDelta(fresh, base) returns the next
    value to commit, or null to refuse as a conflict. The write + read-back
    confirmation happen inside the key lock. Resolves "ok" | "conflict" | "error". */
+/* Before writing over a partially valid container, stash its original raw
+   bytes so damaged items stay recoverable (no irreversible loss). */
+function quarantineRaw(key, raw) {
+  try { localStorage.setItem("scc-quarantine:" + key, raw); }
+  catch (e) { lsDiag(key, "quarantine copy failed: " + e); }
+}
+/* commitStored(key, base, applyDelta): applyDelta(fresh, base) returns the next
+   value to commit, or null to refuse as a conflict. The write + read-back
+   confirmation happen inside the key lock. Resolves "ok" | "conflict" | "error".
+   Safety rules (R02-02/R02-03):
+   - a read ERROR or a CORRUPT container refuses the write — old bytes, UI state
+     and the editable form are left untouched;
+   - a PARTIALLY valid container is quarantined first, then the healthy subset
+     may be written;
+   - read-verify-write: the raw value is re-read immediately before setItem and
+     must equal the snapshot the delta was computed from. There is no await
+     between the two reads and the write, so no legitimate writer can
+     interleave; any mismatch means the snapshot was stale (racing or injected
+     write) and the operation is refused BEFORE any unsafe commit — this is
+     what makes the no-Web-Locks fallback provably safe. */
 function commitStored(key, base, applyDelta) {
   return withKeyLock(key, function () {
-    var fresh = loadJSON(key);
-    var next = applyDelta(fresh, base);
+    var freshRes = loadJSONEx(key);
+    if (freshRes.status === "error" || freshRes.status === "corrupt") return "error";
+    if (freshRes.status === "partial") quarantineRaw(key, freshRes.raw);
+    var next = applyDelta(normalizeLoadedValue(key, freshRes.value), base);
     if (next == null) return "conflict";
+    var rawNow;
+    try { rawNow = localStorage.getItem(key); } catch (e) { return "error"; }
+    if (rawNow !== freshRes.raw) return "conflict";
     if (!saveJSON(key, next)) return "error";
     return { committed: next };
   }).catch(function () { return "error"; }).then(function (res) {
@@ -1870,11 +1981,14 @@ function commitStored(key, base, applyDelta) {
     return res || "error";
   });
 }
+/* One rule with or without Web Locks: independent records (different ids)
+   merge in; a same-id record that is byte-identical is an already-applied
+   retry (no duplicate); a same-id record with different content is a
+   conflict and the write is refused. */
 function deltaAppendContribution(fresh, base, record) {
-  if (hasLocks()) return fresh.concat([record]);
   var existing = null;
   fresh.forEach(function (e) { if (e.id === record.id) existing = e; });
-  if (existing) return JSON.stringify(existing) === JSON.stringify(record) ? fresh : null; // same-record conflict
+  if (existing) return JSON.stringify(existing) === JSON.stringify(record) ? fresh : null;
   return fresh.concat([record]);
 }
 function deltaSetVote(fresh, base, k, want) {
