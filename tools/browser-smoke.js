@@ -60,7 +60,12 @@ async function main() {
     const failedLocal = [];
     const failedExternal = [];
     page.on("console", (msg) => {
-      if (msg.type() === "error") consoleErrors.push(msg.text());
+      if (msg.type() === "error") {
+        // keep the source URL: "Failed to load resource" text does not carry it,
+        // and only the favicon's own message may be treated as benign
+        const loc = msg.location();
+        consoleErrors.push({ text: msg.text(), url: loc && loc.url ? loc.url : "" });
+      }
     });
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     page.on("response", (res) => {
@@ -86,11 +91,14 @@ async function main() {
 
     const badLocal = failedLocal.filter((e) => !e.includes("(allowed favicon 404)"));
     const allowedFavicon = failedLocal.filter((e) => e.includes("(allowed favicon 404)"));
-    // "Failed to load resource" console noise is benign only when the sole
-    // failed request is the allowed favicon 404 and nothing else failed.
+    // "Failed to load resource" console noise is benign ONLY when it names the
+    // favicon request itself and the sole failure is the allowed favicon 404.
+    // A resource that fails WITHOUT an HTTP response (net::ERR_*) never appears
+    // in failedLocal/failedExternal, so it must stay visible here — the benign
+    // exception is bound to the favicon, not to the generic message prefix.
     const benignConsole =
       badLocal.length === 0 && failedExternal.length === 0 && pageErrors.length === 0 && allowedFavicon.length > 0
-        ? consoleErrors.filter((m) => /^Failed to load resource/.test(m))
+        ? consoleErrors.filter((m) => /^Failed to load resource/.test(m.text) && /favicon\.ico/.test(m.url))
         : [];
     const realConsoleErrors = consoleErrors.filter((m) => !benignConsole.includes(m));
 
@@ -112,7 +120,7 @@ async function main() {
     if (entries.status !== 200) failures.push(`entries.geojson returned HTTP ${entries.status}`);
     if (entries.count <= 0) failures.push("no entries parsed from entries.geojson");
     if (rendered.paths + rendered.markers === 0) failures.push("map rendered no paths or markers");
-    failures.push(...realConsoleErrors.map((m) => `console: ${m}`));
+    failures.push(...realConsoleErrors.map((m) => `console: ${m.text}`));
     failures.push(...pageErrors.map((m) => `pageerror: ${m}`));
     failures.push(...badLocal.map((m) => `local request failed: ${m}`));
     failures.push(...failedExternal.map((m) => `external request failed: ${m}`));
@@ -122,11 +130,11 @@ async function main() {
       url: `${base}/index.html`,
       entries,
       rendered,
-      consoleErrors: realConsoleErrors,
+      consoleErrors: realConsoleErrors.map((m) => m.text),
       pageErrors,
       failedLocalRequests: failedLocal,
       failedExternalRequests: failedExternal,
-      benign: { favicon404: allowedFavicon, consoleNoise: benignConsole },
+      benign: { favicon404: allowedFavicon, consoleNoise: benignConsole.map((m) => m.text) },
       failures
     }, failures.length ? failures.join(" | ") : "ok");
   } catch (err) {

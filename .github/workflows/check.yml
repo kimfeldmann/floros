@@ -48,8 +48,14 @@ jobs:
       - name: Run negative browser smoke (missing required resource must give a consistent FAIL, exit 1)
         run: npm run test:browser:negative
 
+      - name: Run smoke edge cases (favicon-scoped benign exception vs failure without HTTP response)
+        run: npm run test:browser:edge
+
       - name: Run R02 persistence scenarios in the browser (fails loudly if no browser can run)
         run: npm run test:browser:r02
+
+      - name: Run audit-closure scenarios T01-T07 in the browser (fails loudly if no browser can run)
+        run: npm run test:browser:t01-t07
 
       - name: Upload browser evidence
         if: always()

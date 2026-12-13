@@ -9,9 +9,13 @@ const baseline = JSON.parse(
   fs.readFileSync(path.join(__dirname, "fixtures", "p01-baseline-sha256.json"), "utf8")
 );
 
-// Files that must never change: the read-only ledger and the vendored map
-// assets. The byte-equality guard stays mandatory for these.
-const IMMUTABLE = ["entries.geojson", "leaflet.js", "leaflet.css"];
+// Files that must never change byte-wise: the vendored map assets. The
+// byte-equality guard stays mandatory for these (P01-01 keeps vendored
+// control). entries.geojson is NOT in this list: the curator edits it by
+// design, so it is guarded by the data contract (validate-entries.js, see
+// ledger.test.js) instead of by a hash — its HISTORICAL hash stays recorded in
+// the fixture below as permanent evidence of the original state.
+const IMMUTABLE = ["leaflet.js", "leaflet.css"];
 // Mutable application code. The P01 baseline keeps its HISTORICAL hash as a
 // permanent record (P01-01), but it is no longer part of the mandatory guard:
 // app changes must not require rewriting the baseline.
@@ -32,6 +36,9 @@ test("P01 baseline: the historical snapshot itself is preserved", () => {
   );
   assert.equal(baseline.files["index.html"], HISTORICAL_INDEX_SHA256,
     "historical index.html hash in the fixture was overwritten; restore it from the original commit");
+  assert.equal(baseline.files["entries.geojson"],
+    "6dd2ae3e3bf900d7a85289707adf699356fd65d9013d9ffba623190296cd3492",
+    "historical entries.geojson hash must stay recorded as evidence of the original ledger state");
 });
 
 test("P01 baseline: immutable production files are byte-identical to the recorded baseline", () => {

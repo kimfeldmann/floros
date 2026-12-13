@@ -9,7 +9,9 @@
     "serve": "node tools/serve.js",
     "test:browser": "node tools/browser-smoke.js",
     "test:browser:r02": "node tools/browser-r02.js",
-    "test:browser:negative": "node tools/browser-smoke-negative.js"
+    "test:browser:negative": "node tools/browser-smoke-negative.js",
+    "test:browser:edge": "node tools/browser-smoke-edge.js",
+    "test:browser:t01-t07": "node tools/browser-t01-t07.js"
   },
   "devDependencies": {
     "puppeteer": "^24.0.0"
