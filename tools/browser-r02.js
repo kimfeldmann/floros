@@ -146,20 +146,34 @@ async function main() {
       check("A1: third draft after reload persists; none lost", stored.length === 3 && mem.length === 3,
         `storage=${stored.length} memory=${mem.length}`);
 
-      const fields = await page.evaluate(() => {
-        const s = JSON.parse(localStorage.getItem("scc-contributions"));
-        const m = window.contributions;
-        return s.map((rec, i) => {
-          const e = m[i];
+      // R02-06: compare against an INDEPENDENT oracle (not storage-vs-memory):
+      // every field the form captured, including email/date/when/pending
+      const oracle = await page.evaluate(() => {
+        const stored = JSON.parse(localStorage.getItem("scc-contributions"));
+        const expectedTitles = ["A1 draft one", "A1 draft two", "A1 draft three"];
+        const expectedPts = [[59.437, 24.754], [59.440, 24.760], [59.433, 24.748]];
+        return stored.map((rec, i) => {
+          const near = Math.abs(rec.coords[0][0] - expectedPts[i][0]) < 1e-4 &&
+                       Math.abs(rec.coords[0][1] - expectedPts[i][1]) < 1e-4;
           return {
-            same: JSON.stringify({ id: rec.id, title: rec.title, coords: rec.coords, type: rec.type, kind: rec.kind, category: rec.category, status: rec.status, tags: rec.tags, climate: rec.climate, desc: rec.desc, local: rec.local }) ===
-                  JSON.stringify({ id: e.id, title: e.title, coords: e.coords, type: e.type, kind: e.kind, category: e.category, status: e.status, tags: e.tags, climate: e.climate, desc: e.desc, local: e.local }),
+            title: rec.title === expectedTitles[i],
+            type: rec.type === "pin", kind: rec.kind === "proposal",
+            category: rec.category === "green", status: rec.status === 0,
+            pending: rec.pending === true, local: rec.local === true,
+            date: typeof rec.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rec.date),
+            when: typeof rec.when === "string",
+            email: typeof rec.email === "string",
+            climate: typeof rec.climate === "string" && rec.climate.length > 0,
+            desc: typeof rec.desc === "string" && rec.desc.length > 0,
+            tags: Array.isArray(rec.tags),
+            coords: near,
+            noUIRefs: JSON.stringify(rec).indexOf("leaflet") === -1,
             serializable: (() => { try { JSON.stringify(rec); return true; } catch (e) { return false; } })()
           };
         });
       });
-      check("A1: all fields match between storage and live state; records serializable",
-        fields.length === 3 && fields.every((f) => f.same && f.serializable), JSON.stringify(fields));
+      check("A1: all fields (incl. email/date/when/pending) match the independent oracle; records plain+serializable",
+        oracle.length === 3 && oracle.every((f) => Object.values(f).every(Boolean)), JSON.stringify(oracle));
       await page.close();
     }
 
@@ -188,11 +202,13 @@ async function main() {
         dialogs.some((m) => /Could not save|Ei saanud/.test(m)) && !receiptOpen && formVisible,
         JSON.stringify({ dialogs, receiptOpen, formVisible }));
 
+      // R02-06: retry the SAME failed submit — no redraw, no edits, just press submit again
       await unblockSetItem(page);
-      await submitDraft(page, { title: "A2 retry", lat: 59.443, lng: 24.763 });
+      await page.evaluate(() => document.getElementById("submitBtn").click());
+      await new Promise((r) => setTimeout(r, 600));
       stored = await readContrib(page);
-      check("A2: retry saves exactly one new record (no duplicates)",
-        stored.length === 2 && stored.filter((e) => e.title === "A2 retry").length === 1,
+      check("A2: retry of the same unchanged form saves exactly one new record (no duplicates)",
+        stored.length === 2 && stored.filter((e) => e.title === "A2 must not save").length === 1,
         JSON.stringify(stored.map((e) => e.title)));
       await page.reload({ waitUntil: "load" });
       await page.waitForSelector("#map.leaflet-container", { timeout: 30000 });
