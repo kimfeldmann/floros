@@ -27,7 +27,7 @@ async function freshPage(browser, base, seedFn, onNewDoc) {
   page.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
   if (onNewDoc) await page.evaluateOnNewDocument(onNewDoc);
   if (seedFn) await page.evaluateOnNewDocument(seedFn);
-  await page.goto(`${base}/index.html`, { waitUntil: "load", timeout: 60000 });
+  await page.goto(`${base}/index.html`, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.waitForSelector("#map.leaflet-container", { timeout: 30000 });
   await page.waitForFunction(
     () =>
@@ -207,22 +207,22 @@ async function main() {
         await p.setViewport({ width: 1280, height: 900 });
         const dialogs = [];
         p.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
-        await p.goto(`${base}/index.html`, { waitUntil: "load", timeout: 60000 });
+        await p.goto(`${base}/index.html`, { waitUntil: "domcontentloaded", timeout: 60000 });
         await ready(p);
         return { p, dialogs };
       };
       const t1 = await mk();
       const t2 = await mk();
       await t1.p.evaluate(() => localStorage.clear());
-      await t1.p.reload({ waitUntil: "load" }); await ready(t1.p);
-      await t2.p.reload({ waitUntil: "load" }); await ready(t2.p);
+      await t1.p.reload({ waitUntil: "domcontentloaded" }); await ready(t1.p);
+      await t2.p.reload({ waitUntil: "domcontentloaded" }); await ready(t2.p);
       await t2.p.evaluate(() => { window.reloadLocalState = function () {}; }); // stale in-memory snapshot
       await submitDraft(t1.p, { title: "T02 locks tab one", lat: 59.445, lng: 24.765 });
       await submitDraft(t2.p, { title: "T02 locks tab two", lat: 59.446, lng: 24.766 });
       let titles = (await readContrib(t1.p)).map((e) => e.title).sort();
       check("T02 (Web Locks): both tabs' independent writes survive", titles.join("|") === "T02 locks tab one|T02 locks tab two", titles.join("|"));
-      await t1.p.reload({ waitUntil: "load" }); await ready(t1.p);
-      await t2.p.reload({ waitUntil: "load" }); await ready(t2.p);
+      await t1.p.reload({ waitUntil: "domcontentloaded" }); await ready(t1.p);
+      await t2.p.reload({ waitUntil: "domcontentloaded" }); await ready(t2.p);
       const m1 = await t1.p.evaluate(() => window.contributions.length);
       const m2 = await t2.p.evaluate(() => window.contributions.length);
       check("T02 (Web Locks): after reload both pages see both records", m1 === 2 && m2 === 2, `t1=${m1} t2=${m2}`);
@@ -238,7 +238,7 @@ async function main() {
         await p.evaluateOnNewDocument(stubLocks);
         const dialogs = [];
         p.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
-        await p.goto(`${base}/index.html`, { waitUntil: "load", timeout: 60000 });
+        await p.goto(`${base}/index.html`, { waitUntil: "domcontentloaded", timeout: 60000 });
         await ready(p);
         return { p, dialogs };
       };
@@ -247,8 +247,8 @@ async function main() {
       check("T02 (no locks): locks really stubbed out",
         (await f1.p.evaluate(() => window.hasLocks())) === false && (await f2.p.evaluate(() => window.hasLocks())) === false);
       await f1.p.evaluate(() => localStorage.clear());
-      await f1.p.reload({ waitUntil: "load" }); await ready(f1.p);
-      await f2.p.reload({ waitUntil: "load" }); await ready(f2.p);
+      await f1.p.reload({ waitUntil: "domcontentloaded" }); await ready(f1.p);
+      await f2.p.reload({ waitUntil: "domcontentloaded" }); await ready(f2.p);
       await f2.p.evaluate(() => { window.reloadLocalState = function () {}; });
       await submitDraft(f1.p, { title: "T02fb tab one", lat: 59.447, lng: 24.767 });
       // Tab 2: when the app reads scc-contributions, inject an independent record
@@ -290,8 +290,8 @@ async function main() {
       check("T02 (no locks): retry of the same form succeeds; all three records present",
         finalTitles.join("|") === "T02fb injected|T02fb tab one|T02fb tab two",
         `titles=${finalTitles.join("|")}`);
-      await f1.p.reload({ waitUntil: "load" }); await ready(f1.p);
-      await f2.p.reload({ waitUntil: "load" }); await ready(f2.p);
+      await f1.p.reload({ waitUntil: "domcontentloaded" }); await ready(f1.p);
+      await f2.p.reload({ waitUntil: "domcontentloaded" }); await ready(f2.p);
       const r1 = await f1.p.evaluate(() => window.contributions.length);
       const r2 = await f2.p.evaluate(() => window.contributions.length);
       check("T02 (no locks): after reload both tabs see all three records", r1 === 3 && r2 === 3, `t1=${r1} t2=${r2}`);
@@ -347,7 +347,7 @@ async function main() {
         `titles=${JSON.stringify(afterMixed.map((e) => e.title))} quarantineSame=${quarantine === rawBefore}`);
       // verify on a SECOND page of the same context (shares localStorage; the seed does not re-run)
       const v = await c2.page.browserContext().newPage();
-      await v.goto(`${base}/index.html`, { waitUntil: "load", timeout: 60000 });
+      await v.goto(`${base}/index.html`, { waitUntil: "domcontentloaded", timeout: 60000 });
       await ready(v);
       const afterReload = await v.evaluate(() => window.contributions.map((e) => e.title));
       check("T03 (b): fresh page load after re-write shows the same healthy set", afterReload.length === 2, JSON.stringify(afterReload));
@@ -359,7 +359,7 @@ async function main() {
     {
       const { page, dialogs } = await freshPage(browser, base);
       await page.evaluate(() => localStorage.clear());
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       await pinNow(page, 1760000000500); // both drafts get the same proposed id
       await submitDraft(page, { title: "T04 first", lat: 59.437, lng: 24.754 });
       await submitDraft(page, { title: "T04 second", lat: 59.440, lng: 24.760 });
@@ -378,7 +378,7 @@ async function main() {
       check("T04: retry of the same operation creates exactly one record",
         stored.filter((e) => e.title === "T04 retry me").length === 1 && stored.length === 3,
         JSON.stringify(stored.map((e) => e.title)));
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       const layers = await page.evaluate(() => Object.keys(window.entryLayers || {}));
       const mem = await page.evaluate(() => window.contributions.map((e) => e.id));
       check("T04: after reload cards/layers are keyed per identity (no collision)",
@@ -420,7 +420,7 @@ async function main() {
       const p2 = await browser.newPage();
       await p2.setViewport({ width: 1280, height: 900 });
       await p2.evaluateOnNewDocument(seed);
-      await p2.goto(`${base}/index.html#e/101`, { waitUntil: "load", timeout: 60000 });
+      await p2.goto(`${base}/index.html#e/101`, { waitUntil: "domcontentloaded", timeout: 60000 });
       await ready(p2);
       await new Promise((r) => setTimeout(r, 1500)); // flyToEntry has a 900ms popup delay
       const popup = await p2.evaluate(() => {
@@ -449,7 +449,7 @@ async function main() {
       await page.evaluate(() => localStorage.clear());
       // seed AFTER load so a later reload does not re-apply the seed
       await page.evaluate(() => { localStorage.setItem("scc-votes", JSON.stringify({ "seed:101": "up" })); });
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       await page.evaluate(() => window.flyToEntry(window.allEntries().filter((e) => e.id === 101 && !e.local)[0]));
       await new Promise((r) => setTimeout(r, 1200));
       await page.waitForSelector("#disagree-btn", { timeout: 10000 });
@@ -515,7 +515,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 400));
       watch = await page.evaluate(() => window.watchlist.slice());
       check("T06: follow retry stores seed:101 once", watch.length === 1 && watch[0] === "seed:101", JSON.stringify(watch));
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       const after = await page.evaluate(() => ({ v: window.localVotes["seed:101"], c: (window.extraComments["seed:101"] || []).length, w: window.watchlist }));
       check("T06: after reload all reactions consistent", after.v === "down" && after.c === 1 && after.w.length === 1, JSON.stringify(after));
       await page.close();
@@ -525,7 +525,7 @@ async function main() {
     {
       const { page, dialogs } = await freshPage(browser, base);
       await page.evaluate(() => localStorage.clear());
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
 
       const drafts = [
         { title: "T07 one", lat: 59.437, lng: 24.754, email: "one@example.ee", desc: "first desc" },
@@ -534,7 +534,7 @@ async function main() {
       ];
       await submitDraft(page, drafts[0]);
       await submitDraft(page, drafts[1]);
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       // third save with a setItem fault, then retry the SAME form without edits
       await blockSetItem(page, ["scc-contributions"]);
       await fillDraft(page, drafts[2]);
@@ -543,7 +543,7 @@ async function main() {
       const noFalseOk = !dialogs.some((m) => /saved|saved on this device/i.test(m)) && dialogs.some((m) => /Could not save|Ei saanud/.test(m));
       await disarmStorage(page);
       await clickSubmit(page); // same form, no redraw, no edits
-      await page.reload({ waitUntil: "load" }); await ready(page);
+      await page.reload({ waitUntil: "domcontentloaded" }); await ready(page);
       const stored = await readContrib(page);
       check("T07: three saves survive reloads; failed save gave no false confirmation; same-form retry adds exactly one record",
         stored.length === 3 && midStored.length === 2 && noFalseOk,
