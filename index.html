@@ -1948,11 +1948,18 @@ function saveFailMsg(res) {
 /* commitStored(key, base, applyDelta): applyDelta(fresh, base) returns the next
    value to commit, or null to refuse as a conflict. The write + read-back
    confirmation happen inside the key lock. Resolves "ok" | "conflict" | "error". */
-/* Before writing over a partially valid container, stash its original raw
-   bytes so damaged items stay recoverable (no irreversible loss). */
+/* ARCH-03: before writing over a partially valid container, stash its
+   original raw bytes so damaged items stay recoverable. The copy must be
+   CONFIRMED (read back) before the main key is touched — if the quarantine
+   write fails, the caller refuses the whole operation and the original
+   bytes, old state and the editable form stay untouched. */
 function quarantineRaw(key, raw) {
-  try { localStorage.setItem("scc-quarantine:" + key, raw); }
-  catch (e) { lsDiag(key, "quarantine copy failed: " + e); }
+  var qk = "scc-quarantine:" + key;
+  try {
+    localStorage.setItem(qk, raw);
+    if (localStorage.getItem(qk) !== raw) { lsDiag(key, "quarantine copy not confirmed on read-back"); return false; }
+    return true;
+  } catch (e) { lsDiag(key, "quarantine copy failed: " + e); return false; }
 }
 /* commitStored(key, base, applyDelta): applyDelta(fresh, base) returns the next
    value to commit, or null to refuse as a conflict. The write + read-back
@@ -1960,8 +1967,9 @@ function quarantineRaw(key, raw) {
    Safety rules (R02-02/R02-03):
    - a read ERROR or a CORRUPT container refuses the write — old bytes, UI state
      and the editable form are left untouched;
-   - a PARTIALLY valid container is quarantined first, then the healthy subset
-     may be written;
+   - a PARTIALLY valid container is quarantined first and the quarantine copy
+     must be confirmed (ARCH-03); only then may the healthy subset be written —
+     on quarantine failure the write is refused before any mutation;
    - read-verify-write: the raw value is re-read immediately before setItem and
      must equal the snapshot the delta was computed from. There is no await
      between the two reads and the write, so no legitimate writer can
@@ -1972,7 +1980,10 @@ function commitStored(key, base, applyDelta) {
   return withKeyLock(key, function () {
     var freshRes = loadJSONEx(key);
     if (freshRes.status === "error" || freshRes.status === "corrupt") return "error";
-    if (freshRes.status === "partial") quarantineRaw(key, freshRes.raw);
+    /* ARCH-03: a partially valid container may be replaced ONLY after its
+       original bytes are confirmed saved in quarantine; otherwise refuse
+       before any mutation of the main key */
+    if (freshRes.status === "partial" && !quarantineRaw(key, freshRes.raw)) return "error";
     var next = applyDelta(normalizeLoadedValue(key, freshRes.value), base);
     if (next == null) return "conflict";
     var rawNow;
