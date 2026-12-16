@@ -121,4 +121,4 @@
 2. ARCH-02 без Web Locks: утверждённый owner-ом вариант — отказ небезопасной записи (двуязычный alert, форма остаётся редактируемой); с Web Locks весь цикл под одним lock. Доказано T02/T03.
 3. Модули — минимальные classic scripts с относительными путями, без build step; page грузит `js/floros-contract.js` и `js/floros-store.js` до inline-скрипта, Node-тесты require'ят те же файлы.
 4. CI run `49898958721` на `b2757f3` упал в negative-smoke из-за харнесса (не копировал `js/`); исправлено в `38cb589`, run `49900213065` зелёный с совпадающим `head_sha`.
-5. Открытых блокеров по восьми ARCH-ID нет. Merge/deploy/релиз не выполнялись; `main` не изменена.
+5. Открытых блокеров по восьми ARCH-ID нет. CI run `49901296240` на коммите отчёта `11e49eb` сначала упал на flaky-шаге `browser-r02` (popup timeout; код идентичен зелёному `38cb589`); после rerun failed job — success, `head_sha` = `11e49eb0e305a317e1717b4d3386d7290ac5d294`. Merge/deploy/релиз не выполнялись; `main` не изменена.
