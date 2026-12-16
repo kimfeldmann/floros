@@ -2161,7 +2161,7 @@ function popupNode(entry) {
   var allC = comments.concat(stored);
 
   var html =
-    '<div class="pop-cat" style="color:' + cat.color + '">' + cat.label.toUpperCase() + "</div>" +
+    '<div class="pop-cat" style="color:' + cat.color + '">' + esc(cat.label.toUpperCase()) + "</div>" +
     navHtml(entry) +
     '<div class="pop-title">' + esc(entry.title) + "</div>" +
     (entry.kind === "initiative"
@@ -2174,7 +2174,7 @@ function popupNode(entry) {
   /* v2.7: tag chips — one click opens the Feed, filtered to this tag */
   if (entry.tags && entry.tags.length) {
     html += '<div class="pop-tags">' + entry.tags.map(function (tg) {
-      return '<button class="tagc" data-tag="' + esc(tg) + '">' + t(tg) + '</button>';
+      return '<button class="tagc" data-tag="' + esc(tg) + '">' + esc(t(tg)) + '</button>';
     }).join("") + '</div>';
   }
   if (entry.seed) html += '<span class="pop-badge">SEED DRAFT — pending verification</span>';
@@ -2294,6 +2294,14 @@ function esc(s) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m];
   });
 }
+/* ARCH-01: external text must never reach an HTML sink as a string. Leaflet's
+   string tooltip/popup path assigns innerHTML, so external strings go to
+   tooltips as DOM elements with textContent (appendChild path). */
+function textEl(s) {
+  var el = document.createElement("span");
+  el.textContent = String(s);
+  return el;
+}
 
 function drawEntry(entry) {
   var st = entryStyle(entry);
@@ -2352,7 +2360,7 @@ function drawEntry(entry) {
     });
   }
   layer.bindPopup(popupNode(entry));
-  layer.bindTooltip(entry.title + (entry.status === 3 ? t(" — HAPPENING") : ""), { direction: "top", offset: [0, -6], sticky: true });
+  layer.bindTooltip(textEl(entry.title + (entry.status === 3 ? t(" — HAPPENING") : "")), { direction: "top", offset: [0, -6], sticky: true });
   entryLayers[rid(entry)] = layer;
   layerGroupOf(entry).addLayer(layer);
   return layer;
@@ -2365,7 +2373,7 @@ function redrawAll() {
     var visible = stack.filter(entryVisible);
     if (!visible.length) return;
     var layer = drawEntry(visible[0]); /* oldest visible idea anchors the place */
-    if (stack.length > 1) layer.setTooltipContent(visible[0].title + " · " + stack.length + " " + t("ideas for this place"));
+    if (stack.length > 1) layer.setTooltipContent(textEl(visible[0].title + " · " + stack.length + " " + t("ideas for this place")));
   });
   if (tool) setEntriesClickable(false); /* redraw must not re-activate shapes mid-drawing */
 }
@@ -2720,7 +2728,7 @@ function indexRow(e) {
   return '<button class="list-item" data-rid="' + rid(e) + '">' +
     '<span class="swatch" style="background:' + c.color + '"></span>' +
     '<span class="list-t">' + esc(e.title) + badge + '</span>' +
-    '<span class="list-meta">' + c.label.toUpperCase() + "<br>" + esc(e.date) + " · " + STATUSES[e.status] + "</span></button>";
+    '<span class="list-meta">' + esc(c.label.toUpperCase()) + "<br>" + esc(e.date) + " · " + STATUSES[e.status] + "</span></button>";
 }
 function stageLine(list) {
   var counts = [0, 0, 0, 0];
