@@ -1695,25 +1695,72 @@ function entryToFeature(e) {
      initiatives a what/when schedule (JSON.stringify drops the undefined one) */
   return { type: "Feature", geometry: geom, properties: { id: e.id, category: e.category, kind: e.kind || "proposal", status: e.status != null ? e.status : (e.kind === "initiative" ? 3 : 0), date: e.date, moved: e.moved || undefined, tags: (e.tags && e.tags.length) ? e.tags : undefined, title: e.title, desc: e.desc, climate: e.kind === "initiative" ? undefined : (e.climate || ""), when: e.kind === "initiative" ? (e.when || "") : undefined } };
 }
+/* ARCH-07: ONE review-package builder for the first send (form submit) and
+   every repeat send (card button, after reloads). The curator-facing mail
+   text carries contact + tags + geometry + the paste-ready public Feature;
+   the public Feature itself comes from the separate allowlist codec
+   entryToFeature and never contains the contact. The email is always sent by
+   the user manually — nothing is transmitted by the page. */
+function buildReviewPackage(entry) {
+  var rounded = entry.coords.map(function (p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; });
+  var body = (entry.kind === "initiative"
+    ? "ALREADY HAPPENING — existing initiative in Tallinn\nTITLE: " + entry.title +
+      "\nWHAT HAPPENS THERE, AND WHEN: " + (entry.when || "(not filled in)") +
+      "\nDESCRIPTION: " + entry.desc +
+      "\nCATEGORY: " + catOf(entry).label + (entry.tags && entry.tags.length ? "\nTAGS: " + entry.tags.join("; ") : "") + "\nCONTACT EMAIL: " + (entry.email || "(not given)") +
+      "\nGEOMETRY (" + entry.type + "): " + JSON.stringify(rounded)
+    : "TITLE: " + entry.title + "\nCLIMATE TEST: " + (entry.climate || "(not filled in)") +
+      "\nDESCRIPTION: " + entry.desc +
+      "\nCATEGORY: " + catOf(entry).label + (entry.tags && entry.tags.length ? "\nTAGS: " + entry.tags.join("; ") : "") + "\nCONTACT EMAIL: " + (entry.email || "(not given)") +
+      "\nGEOMETRY (" + entry.type + "): " + JSON.stringify(rounded)) +
+    "\n\n(Review note: this submission was drawn on the prototype map.)" +
+    "\n\nIF ACCEPTED — ready to paste into entries.geojson (after the last existing feature, add a comma, then this). If it is another idea for a place that already has an entry, also give it that entry's \"group\" value — the site then shows one pin that flips through the ideas:" +
+    "\n" + JSON.stringify(entryToFeature(entry), null, 2);
+  return { subject: "Map submission: " + entry.title, body: body };
+}
 /* v2.1 fly-to: pan to an entry and open its popup — used by the search list,
    the reading room, and a permalink arriving in the URL */
+/* ARCH-06: the route has ONE owner. The incoming hash is captured before the
+   first redraw (top-level, before redrawAll() below), popup/card construction
+   never touches the URL, and only explicit navigation (a popup actually opened
+   by the user, a search/list selection, a deep link) writes #e/<id>. */
+var ROUTE_INCOMING = location.hash || "";
+function setRoute(entry) {
+  try { history.replaceState(null, "", location.pathname + location.search + "#e/" + entry.id); } catch (err) {}
+}
 function flyToEntry(e) {
-  var layer = e && entryLayers[rid(e)]; /* rid: local and published entries never share a layer slot */
-  if (!layer) return;
+  if (!e) return;
+  var layer = entryLayers[rid(e)]; /* rid: local and published entries never share a layer slot */
+  if (!layer) {
+    /* a group member may have no layer of its own (the stack anchor draws the
+       place): resolve through the stack to the anchor's geometry, but open
+       the REQUESTED member's card at that place */
+    var st = stackOf(e);
+    var anchor = st.filter(entryVisible)[0] || st[0];
+    layer = entryLayers[rid(anchor)];
+    if (!layer) return;
+    closeModal();
+    map.closePopup();
+    if (anchor.type === "pin") map.flyTo(anchor.coords[0], 16);
+    else map.flyToBounds(layer.getBounds(), { maxZoom: 16 });
+    setTimeout(function () { map.openPopup(popupNode(e), layer.getLatLng()); setRoute(e); }, 900);
+    return;
+  }
   closeModal();
   map.closePopup();
   if (e.type === "pin") map.flyTo(e.coords[0], 16);
   else map.flyToBounds(layer.getBounds(), { maxZoom: 16 });
   setTimeout(function () { var l = entryLayers[rid(e)]; if (l) l.openPopup(); }, 900);
 }
-/* permalinks: #e/<id> written by popupNode when a popup opens, honoured here
-   on arrival (run once the entries file has drawn its markers) */
+/* permalinks: #e/<id> honoured on arrival from the hash captured BEFORE the
+   first redraw (run once the entries file has drawn its markers) */
 function openFromHash() {
-  var m = /^#e\/(\d+)$/.exec(location.hash || "");
+  var m = /^#e\/(\d+)$/.exec(ROUTE_INCOMING);
   if (!m) return;
   var all = allEntries();
   /* a public permalink names a PUBLISHED entry — if a local draft happens to
-     share the numeric id, the published object wins */
+     share the numeric id, the published object wins; an unknown id leaves the
+     map fully working, just without a popup */
   var e = all.filter(function (x) { return !x.local && String(x.id) === m[1]; })[0] ||
           all.filter(function (x) { return String(x.id) === m[1]; })[0];
   if (e) flyToEntry(e);
@@ -2164,10 +2211,8 @@ var SHARE_SVG = '<svg class="share-ic" width="14" height="14" viewBox="0 0 24 24
 function popupNode(entry) {
   var cat = catOf(entry);
   var wrap = document.createElement("div");
-  /* v2.1 permalink: opening a popup makes the URL point at this idea, so
-     it can be copied, bookmarked, or shared — replaceState keeps the
-     back button uncluttered */
-  try { history.replaceState(null, "", location.pathname + location.search + "#e/" + entry.id); } catch (err) {}
+  /* ARCH-06: building a card NEVER writes the URL — the route owner
+     (setRoute, fired on real popup-open events) is the only writer */
 
   var dots = "";
   for (var i = 0; i < 4; i++) {
@@ -2219,21 +2264,8 @@ function popupNode(entry) {
   var followed = watchlist.indexOf(rid(entry)) !== -1;
   html += '<button class="pop-mailbtn" id="follow-btn">' + (followed ? t("✓ You follow this idea") : "⚑ " + t("Follow this idea")) + '</button>';
   if (entry.pending) {
-    var mailBody = (entry.kind === "initiative"
-      ? "ALREADY HAPPENING — existing initiative in Tallinn\nTITLE: " + entry.title +
-        "\nWHAT HAPPENS THERE, AND WHEN: " + (entry.when || "(not filled in)") +
-        "\nDESCRIPTION: " + entry.desc +
-        "\nCATEGORY: " + catOf(entry).label + "\nGEOMETRY (" + entry.type + "): "
-      : "TITLE: " + entry.title + "\nCLIMATE TEST: " + (entry.climate || "(not filled in)") + "\nDESCRIPTION: " + entry.desc +
-        "\nCATEGORY: " + catOf(entry).label + "\nGEOMETRY (" + entry.type + "): ") +
-      JSON.stringify(entry.coords.map(function (p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; })) +
-      "\n\n(Review note: this submission was drawn on the prototype map.)" +
-      "\n\nIF ACCEPTED — ready to paste into entries.geojson (after the last existing feature, add a comma, then this). If it is another idea for a place that already has an entry, also give it that entry's \"group\" value — the site then shows one pin that flips through the ideas:" +
-      "\n" + JSON.stringify(entryToFeature({
-        id: entry.id, type: entry.type, kind: entry.kind, category: entry.category, status: entry.status,
-        date: entry.date, title: entry.title, desc: entry.desc, climate: entry.climate || "", when: entry.when || "",
-        coords: entry.coords.map(function (p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; })
-      }), null, 2);
+    /* ARCH-07: the card's repeat-send uses the SAME review-package builder
+       as the first submit (contact and tags included) */
     html += '<button class="pop-mailbtn" id="sub-mail">✉ Send this submission for review</button>';
   }
   wrap.innerHTML = html;
@@ -2256,19 +2288,20 @@ function popupNode(entry) {
     var st = stackOf(entry);
     var e2 = st[st.indexOf(entry) - 1];
     var open = map._popup, latlng = open ? open.getLatLng() : null;
-    if (e2 && latlng) map.openPopup(popupNode(e2), latlng);
+    if (e2 && latlng) { map.openPopup(popupNode(e2), latlng); setRoute(e2); }
   });
   var nxt = wrap.querySelector("#nav-next");
   if (nxt) nxt.addEventListener("click", function () {
     var st = stackOf(entry);
     var e2 = st[st.indexOf(entry) + 1];
     var open = map._popup, latlng = open ? open.getLatLng() : null;
-    if (e2 && latlng) map.openPopup(popupNode(e2), latlng);
+    if (e2 && latlng) { map.openPopup(popupNode(e2), latlng); setRoute(e2); }
   });
 
   var sm2 = wrap.querySelector("#sub-mail");
   if (sm2) sm2.addEventListener("click", function () {
-    openEmailPanel("Map submission: " + entry.title, mailBody,
+    var pkg = buildReviewPackage(entry);
+    openEmailPanel(pkg.subject, pkg.body,
       "Your idea is saved on this device. To send it in for volunteer review:");
   });
 
@@ -2378,6 +2411,7 @@ function drawEntry(entry) {
     });
   }
   layer.bindPopup(popupNode(entry));
+  layer._florosEntry = entry; /* lets the route owner know which entry a popup belongs to */
   layer.bindTooltip(textEl(entry.title + (entry.status === 3 ? t(" — HAPPENING") : "")), { direction: "top", offset: [0, -6], sticky: true });
   entryLayers[rid(entry)] = layer;
   layerGroupOf(entry).addLayer(layer);
@@ -2395,6 +2429,13 @@ function redrawAll() {
   });
   if (tool) setEntriesClickable(false); /* redraw must not re-activate shapes mid-drawing */
 }
+/* ARCH-06: the URL changes only when a popup is actually opened (a user
+   navigation), never as a side effect of building cards during a redraw */
+map.on("popupopen", function (ev) {
+  var src = ev.popup && ev.popup._source;
+  var e = src && src._florosEntry;
+  if (e) setRoute(e);
+});
 redrawAll();
 
 /* ================= stats + toggles ================= */
@@ -2680,22 +2721,11 @@ document.getElementById("submitBtn").addEventListener("click", function () {
     layer.openPopup();
   /* the review pipeline: show the ready-made email with COPY buttons (works
      with webmail too — see the email panel note above); without sending this,
-     the submission stays on the visitor's device */
-  var mailBody = (drawKind === "initiative"
-    ? "ALREADY HAPPENING — existing initiative in Tallinn\nTITLE: " + title +
-      "\nWHAT HAPPENS THERE, AND WHEN: " + when +
-      "\nDESCRIPTION: " + entry.desc +
-      "\nCATEGORY: " + CATS[draftCat].label + (entry.tags.length ? "\nTAGS: " + entry.tags.join("; ") : "") + "\nCONTACT EMAIL: " + entry.email +
-      "\nGEOMETRY (" + entry.type + "): " + JSON.stringify(entry.coords)
-    : "TITLE: " + title + "\nCLIMATE TEST: " + climate +
-      "\nDESCRIPTION: " + entry.desc +
-      "\nCATEGORY: " + CATS[draftCat].label + (entry.tags.length ? "\nTAGS: " + entry.tags.join("; ") : "") + "\nCONTACT EMAIL: " + entry.email +
-      "\nGEOMETRY (" + entry.type + "): " + JSON.stringify(entry.coords)) +
-    "\n\n(Review note: this submission was drawn on the prototype map.)" +
-    "\n\nIF ACCEPTED — ready to paste into entries.geojson (after the last existing feature, add a comma, then this):" +
-    "\n" + JSON.stringify(entryToFeature(entry), null, 2);
+     the submission stays on the visitor's device. ARCH-07: the same builder
+     serves the card's repeat-send, so both packages are identical */
+  var pkg = buildReviewPackage(entry);
     setTimeout(function () {
-      openReceipt("Map submission: " + title, mailBody);
+      openReceipt(pkg.subject, pkg.body);
     }, 400);
   });
 });
