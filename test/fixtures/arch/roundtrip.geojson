@@ -1,0 +1,12 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [24.75, 59.44] },
+      "properties": { "id": 9101, "category": "green", "status": 1, "date": "2026-12-01",
+        "moved": "2026-12-10", "seed": true, "group": "rt-group", "tags": ["Shade", "Stormwater"],
+        "title": "Round trip pin", "desc": "must survive", "climate": "cooler street" } },
+    { "type": "Feature", "geometry": { "type": "LineString", "coordinates": [[24.70, 59.43], [24.71, 59.44], [24.72, 59.43]] },
+      "properties": { "id": 9102, "category": "move", "kind": "initiative", "date": "2026-12-02", "when": "spring 2027",
+        "title": "Round trip initiative", "desc": "happening" } }
+  ]
+}

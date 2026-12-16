@@ -1,0 +1,15 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [24.75, 59.44] },
+      "properties": { "id": 9001, "category": "green", "status": 0, "date": "2026-12-01", "title": "Valid pin", "desc": "ok", "tags": ["Shade"] } },
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [24.76, 59.45] },
+      "properties": { "id": "bad-id", "category": "green", "status": 0, "date": "2026-12-01", "title": "Invalid id", "desc": "bad" } },
+    { "type": "Feature", "geometry": { "type": "LineString", "coordinates": [[24.70, 59.43], [24.71, 59.44]] },
+      "properties": { "id": 9002, "category": "move", "status": 1, "date": "2026-12-02", "title": "Valid line", "desc": "ok" } },
+    { "type": "Feature", "geometry": { "type": "Polygon", "coordinates": [
+        [[24.72, 59.44], [24.73, 59.44], [24.73, 59.45], [24.72, 59.45], [24.72, 59.44]],
+        [[24.725, 59.445], [24.728, 59.445], [24.728, 59.448], [24.725, 59.448], [24.725, 59.445]] ] },
+      "properties": { "id": 9003, "category": "vacant", "status": 0, "date": "2026-12-03", "title": "Polygon with hole", "desc": "ok" } }
+  ]
+}

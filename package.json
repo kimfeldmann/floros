@@ -13,7 +13,10 @@
     "test:browser:edge": "node tools/browser-smoke-edge.js",
     "test:browser:t01-t07": "node tools/browser-t01-t07.js",
     "test:browser:arch-t01": "node tools/browser-arch-t01.js",
-    "test:browser:arch-t02-t04": "node tools/browser-arch-t02-t04.js"
+    "test:browser:arch-t02-t04": "node tools/browser-arch-t02-t04.js",
+    "test:browser:arch-t05-t06": "node tools/browser-arch-t05-t06.js",
+    "test:browser:arch-t07-t08": "node tools/browser-arch-t07-t08.js",
+    "test:browser:arch-t10": "node tools/browser-arch-t10.js"
   },
   "devDependencies": {
     "puppeteer": "^24.0.0"
