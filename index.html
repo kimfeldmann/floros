@@ -1773,7 +1773,10 @@ function isComment(c) {
   return !!c && typeof c === "object" && typeof c.name === "string" && typeof c.text === "string";
 }
 function isVote(v) { return v === "up" || v === "down"; }
-function isWatchId(v) { return typeof v === "number" || (typeof v === "string" && /^(local|seed):\d+$/.test(v)); }
+/* ARCH-05: a legacy ambiguous id is stored in the explicit, readable form
+   "ambiguous:<id>" — accepted here, never resolved to a card, preserved
+   across loads and writes for manual recovery */
+function isWatchId(v) { return typeof v === "number" || (typeof v === "string" && /^(local|seed|ambiguous):\d+$/.test(v)); }
 /* loadJSONEx(key) -> { status, value, raw } with status one of
    "absent" | "ok" | "partial" | "corrupt" | "error".
    - "error":   the read itself threw — value is the fallback, raw is null and
@@ -1874,8 +1877,8 @@ function resolveLegacyKey(containerKey, k) {
   var inContrib = contributions.some(function (e) { return String(e.id) === k; });
   var inSeeds = SEEDS.some(function (e) { return String(e.id) === k; });
   if (inContrib && inSeeds) {
-    lsDiag(containerKey, "ambiguous legacy key " + k + " (matches a local draft AND a published entry); left unassigned");
-    return k;
+    lsDiag(containerKey, "ambiguous legacy key " + k + " (matches a local draft AND a published entry); kept as ambiguous:" + k);
+    return "ambiguous:" + k; /* explicit, validator-stable, never assigned to a card */
   }
   if (inContrib) return "local:" + k;
   if (inSeeds) return "seed:" + k;
@@ -2053,6 +2056,10 @@ window.addEventListener("storage", function (e) {
   }
 });
 function allEntries() { return SEEDS.concat(contributions); }
+/* ARCH-04: the PUBLIC selection — published (non-local) records only.
+   Downloads and public formats are built from this selector, never from
+   allEntries(), so a local draft can never leak into an export */
+function publishedEntries() { return allEntries().filter(function (e) { return !e.local; }); }
 
 /* ================= places: several ideas for the same spot =================
    Entries that share a "group" value in entries.geojson are ideas for the
@@ -2773,9 +2780,9 @@ function paneWire(root) {
     if (b.getAttribute("data-act") !== "geojson" && b.getAttribute("data-act") !== "csv") return;
     b.addEventListener("click", function () {
       var act = b.getAttribute("data-act"), key = b.getAttribute("data-d");
-      var list = key === "all" ? allEntries()
-        : key === "outside" ? allEntries().filter(function (e) { return !entryDistrict(e); })
-        : allEntries().filter(function (e) { return entryDistrict(e) === key; });
+      var list = key === "all" ? publishedEntries()
+        : key === "outside" ? publishedEntries().filter(function (e) { return !entryDistrict(e); })
+        : publishedEntries().filter(function (e) { return entryDistrict(e) === key; });
       var pack = districtDownloads(list);
       if (!pack) return;
       var ext = act === "geojson" ? "geojson" : "csv";
@@ -3281,7 +3288,15 @@ function districtOf(lat, lng) {
   return null;
 }
 function entryDistrict(e) { return districtOf(e.coords[0][0], e.coords[0][1]); }
-function csvCell(v) { v = String(v == null ? "" : v); return /[",\n']/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+/* ARCH-04: CSV cell — quote when the text contains a separator, quote or
+   newline, AND neutralise spreadsheet formula interpretation: a cell whose
+   first character is = + - @ (or a tab/CR) is prefixed with an apostrophe so
+   Excel/LibreOffice/Numbers open it as text, not as a formula */
+function csvCell(v) {
+  v = String(v == null ? "" : v);
+  if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+  return /[",\n\r']/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
 function downloadFile(name, text, mime) {
   try {
     var blob = new Blob([text], { type: mime });
