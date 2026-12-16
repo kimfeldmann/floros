@@ -12,7 +12,8 @@
     "test:browser:negative": "node tools/browser-smoke-negative.js",
     "test:browser:edge": "node tools/browser-smoke-edge.js",
     "test:browser:t01-t07": "node tools/browser-t01-t07.js",
-    "test:browser:arch-t01": "node tools/browser-arch-t01.js"
+    "test:browser:arch-t01": "node tools/browser-arch-t01.js",
+    "test:browser:arch-t02-t04": "node tools/browser-arch-t02-t04.js"
   },
   "devDependencies": {
     "puppeteer": "^24.0.0"
