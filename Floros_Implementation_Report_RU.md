@@ -65,3 +65,60 @@
 ## 5. Следующий шаг
 
 Аудит P01/R02 закрыт на `zhenya-work` @ `cd416e55f4d5c20d9085c60fdf7e720cb2129e7d` с зелёным CI `49118345254`. Дальнейшая работа (остальной roadmap, GA/GB) — по отдельной команде владельца.
+
+---
+
+# Дополнение: архитектурный пакет `Floros_Architecture_CODE` v1.0 (2026-12-16)
+
+Пакет Zhenya от 14 Dec (аудит архитектуры) исполнен по его собственному процессу (bootstrap → этапы 1–7, ворота G0–G6). Импортирован как отдельная папка `Floros_Architecture_CODE/` (свой manifest, `sha256sum -c` 14/14 OK), commit `93c648b`. Журнал исполнения — вне репозитория. Секретов/персональных данных нет; `entries.geojson` не изменялся (все проверки данных — на fixtures и изолированных копиях); `main` не тронута; merge/deploy/релиз не выполнялись.
+
+## A. Состояние на момент передачи (факты)
+
+| Параметр | Значение |
+|---|---|
+| Ветка | `zhenya-work` |
+| HEAD кода (локальный = remote) | `38cb5895edddecf01d21ff71e6fc98fab963117f` |
+| Аудированная точка | `cd416e55f4d5c20d9085c60fdf7e720cb2129e7d`; на старте HEAD был `bf13490` (отличие — только отчёт); `ae925c7` и прочие owner-коммиты проверены и включены в baseline |
+| URL ветки | https://github.com/kimfeldmann/floros/tree/zhenya-work |
+| URL коммита кода | https://github.com/kimfeldmann/floros/commit/38cb5895edddecf01d21ff71e6fc98fab963117f |
+| CI для кода | run `49900213065` — **success**, `head_sha` = `38cb5895edddecf01d21ff71e6fc98fab963117f` (совпадает): https://github.com/kimfeldmann/floros/actions/runs/49900213065 (validate, test, browser-smoke со всеми arch-сюитами — зелёные) |
+| Промежуточный CI | run `49898958721` на `b2757f3` — failure в `test:browser:negative` (харнесс не копировал новые `js/`-мoдули в изолированную копию); исправлено в `38cb589`, повторный run зелёный |
+| SHA этого отчёта | публикуется отдельным коммитом после `38cb589` |
+| Локальное окружение | Node v18.19.1 (`env -u LD_LIBRARY_PATH`), Chromium 148.0.7778.97 (puppeteer, `--no-sandbox`), `tools/serve.js` |
+| Базовые проверки на старте | `npm test` 12/12, `npm run validate` 0 errors / 4 warnings (как в аудите) |
+
+## B. Команды и результаты на финальном коде `38cb589` (локально)
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **PASS 17/17** (включая новый `test/arch-t09.test.js`: CLI vs runtime vs codec на общих fixtures, round trip, ring policy, относительные пути с корня и из вложенного пути) |
+| `npm run validate` | **PASS** — 0 errors, прежние 4 предупреждения |
+| `npm run test:browser:arch-t01` | **PASS 6/6** (T01) |
+| `npm run test:browser:arch-t02-t04` | **PASS 11/11** (T02, T03, T04) |
+| `npm run test:browser:arch-t05-t06` | **PASS 10/10** (T05, T06) |
+| `npm run test:browser:arch-t07-t08` | **PASS 10/10** (T07, T08) |
+| `npm run test:browser:arch-t10` | **PASS 6/6** (T10, включая boot из вложенного пути) |
+| `npm run test:browser`, `:negative`, `:edge`, `:r02`, `:t01-t07` | **PASS** (smoke ok; negative — ожидаемый FAIL exit 1; edge 2/2; r02 28/28; t01-t07 31/31) |
+
+## C. Статусы всех восьми ARCH-ID (фактические)
+
+| ID | Статус | Коммит | Команда / сценарий | Ожидалось → наблюдено | Артефакт |
+|---|---|---|---|---|---|
+| ARCH-01 | **PASS** | `0c99bd2` | `npm run test:browser:arch-t01` (T01: tooltip/grouped/card/unknown-cat/search) | заголовок с `<>&"'` буквально, DOM не меняется, поиск и выбор работают → 6/6 | `tools/browser-arch-t01.js` |
+| ARCH-02 | **PASS** (уже исправлен R02, доказано по тому же критерию) | `b986498` (доказательство; фикс — `7eead9d`) | `test:browser:arch-t02-t04` (T02 две страницы с locks и без; T03 read/write/read-back faults) | обе допустимые записи сохраняются под locks; без locks — явный отказ до мутации, байты и ввод целы; read-back fault после confirmed write не даёт ложного FAIL → 11/11 | `tools/browser-arch-t02-t04.js` |
+| ARCH-03 | **PASS** | `bb729ee` (+доказательство `b986498`) | T04: quarantine save заблокирован, main key доступен | отказ до перезаписи, байты main key прежние; после снятия отказа оригинал подтверждённо в quarantine, данные переживают reload → PASS | `tools/browser-arch-t02-t04.js` |
+| ARCH-04 | **PASS** | `fca08b5` | `test:browser:arch-t05-t06` (T05: чистый профиль vs профиль с черновиком, all+район, GeoJSON/CSV) | публичные наборы идентичны, черновик и email отсутствуют, allowlist полей, CSV: кавычки/переносы + formula-neutralization → 10/10 | `tools/browser-arch-t05-t06.js` |
+| ARCH-05 | **PASS** | `ef26957` | T06: legacy коллизия 101 (draft+published), seed-only 102, другая подписка, запись + reload | неоднозначный хранится как `ambiguous:101` (валидатор-стабильно, не назначается карточке); однозначные сохраняют связи → PASS | `tools/browser-arch-t05-t06.js` |
+| ARCH-06 | **PASS** | `4cc302c` | `test:browser:arch-t07-t08` (T07: cold start с задержанным ledger, поиск/фильтры, неякорный участник группы, unknown id, коллизия id) | hash захвачен до первого redraw и не затирается; URL пишет только route owner; deep link на участника группы без слоя открывает его карточку; published выигрывает коллизию → 10/10 | `tools/browser-arch-t07-t08.js` |
+| ARCH-07 | **PASS** | `9e4a25c` | T08: первый и повторный пакеты после reload | пакеты байт-идентичны, contact есть в тексте письма и отсутствует в публичном Feature → PASS | `tools/browser-arch-t07-t08.js` |
+| ARCH-08 | **PASS** | `b2757f3` (+CI-harness `38cb589`) | `npm test` (T09: общие fixtures, CLI отклоняет с id/индексом/полем, round trip seed/group, кольца, относительные пути) + `test:browser:arch-t10` (T10 интеграция на извлечённой структуре) | валидные соседи переживают невалидную запись с диагностикой; модули `js/floros-contract.js` + `js/floros-store.js` грузятся статически с корня и из вложенного пути → 17/17 и 6/6 | `test/arch-t09.test.js`, `tools/browser-arch-t10.js`, `js/` |
+
+Коммиты пакета: `93c648b` (импорт) → `0c99bd2` (ARCH-01) → `bb729ee` (ARCH-03) → `b986498` (ARCH-02 evidence) → `fca08b5` (ARCH-04) → `ef26957` (ARCH-05) → `4cc302c` (ARCH-06) → `9e4a25c` (ARCH-07) → `b2757f3` (ARCH-08) → `38cb589` (CI-harness + arch-сьюты в check.yml).
+
+## D. Решения и оставшиеся блокеры
+
+1. Кольца Polygon: выбрано **согласованное отклонение с диагностикой** (в данных дыр нет): runtime держит внешнее кольцо + console-диагностика, CLI — warning, экспорт пишет внешнее кольцо. зафиксировано в T09.
+2. ARCH-02 без Web Locks: утверждённый owner-ом вариант — отказ небезопасной записи (двуязычный alert, форма остаётся редактируемой); с Web Locks весь цикл под одним lock. Доказано T02/T03.
+3. Модули — минимальные classic scripts с относительными путями, без build step; page грузит `js/floros-contract.js` и `js/floros-store.js` до inline-скрипта, Node-тесты require'ят те же файлы.
+4. CI run `49898958721` на `b2757f3` упал в negative-smoke из-за харнесса (не копировал `js/`); исправлено в `38cb589`, run `49900213065` зелёный с совпадающим `head_sha`.
+5. Открытых блокеров по восьми ARCH-ID нет. Merge/deploy/релиз не выполнялись; `main` не изменена.
