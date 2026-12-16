@@ -57,6 +57,14 @@ jobs:
       - name: Run audit-closure scenarios T01-T07 in the browser (fails loudly if no browser can run)
         run: npm run test:browser:t01-t07
 
+      - name: Run architecture scenarios ARCH-01..08 (T01-T10) in the browser
+        run: |
+          npm run test:browser:arch-t01
+          npm run test:browser:arch-t02-t04
+          npm run test:browser:arch-t05-t06
+          npm run test:browser:arch-t07-t08
+          npm run test:browser:arch-t10
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4

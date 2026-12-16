@@ -31,9 +31,14 @@ function main() {
 
   const repoDir = path.resolve(__dirname, "..");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "floros-smoke-negative-"));
-  // Isolated site copy WITHOUT the required leaflet.css.
+  // Isolated site copy WITHOUT the required leaflet.css. All other required
+  // resources (incl. the js/ modules) must be present for the negative check.
   for (const f of ["index.html", "entries.geojson", "leaflet.js"]) {
     fs.copyFileSync(path.join(repoDir, f), path.join(tmp, f));
+  }
+  fs.mkdirSync(path.join(tmp, "js"), { recursive: true });
+  for (const f of fs.readdirSync(path.join(repoDir, "js"))) {
+    fs.copyFileSync(path.join(repoDir, "js", f), path.join(tmp, "js", f));
   }
 
   const smoke = path.join(__dirname, "browser-smoke.js");
